@@ -15,7 +15,7 @@ Shared instructions for AI coding agents working in this repository, regardless 
 
 - **Project:** Slime Automation
 - **Purpose:** A planned local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
-- **Current state:** Phase 0–1 desktop shell: application entry point, seven placeholder pages, dark theme, logging, and local tests. Automation is not implemented.
+- **Current state:** Desktop shell with an ADB Devices page, six placeholder pages, dark theme, logging, and local tests. Vision and automation are not implemented.
 - **Requirements and roadmap:** `Overview.md`.
 - **Phase 0–1 plan:** `docs/superpowers/plans/2026-11-29-phase-0-1.md`.
 

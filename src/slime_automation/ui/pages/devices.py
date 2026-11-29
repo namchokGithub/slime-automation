@@ -1,0 +1,266 @@
+"""Device selection and asynchronous ADB operations."""
+
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from slime_automation.adb.client import AdbClient
+
+
+class AdbWorker(QThread):
+    succeeded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, operation: Callable, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.operation = operation
+
+    def run(self) -> None:
+        try:
+            result = self.operation(self)
+            if not self.isInterruptionRequested():
+                self.succeeded.emit(result)
+        except Exception as exc:  # noqa: BLE001 - contain failures at the worker boundary
+            if not self.isInterruptionRequested():
+                self.failed.emit(str(exc) or "ADB operation failed.")
+
+
+class DevicesPage(QWidget):
+    idle = Signal()
+
+    def __init__(self, client_factory=AdbClient) -> None:
+        super().__init__()
+        self.setWindowTitle("Devices")
+        self.client_factory = client_factory
+        self.worker = None
+        self.image = QPixmap()
+        outer = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        outer.addWidget(scroll)
+        content = QWidget()
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(24, 24, 24, 24)
+        title = QLabel("Device management")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        layout.addWidget(QLabel("Connect to an ADB device and preview its screen."))
+        form = QFormLayout()
+        self.adb_path = QLineEdit("adb")
+        self.adb_path.setPlaceholderText("ADB executable path or adb on PATH")
+        self.host = QLineEdit()
+        self.host.setPlaceholderText("Host or IP address")
+        self.port = QSpinBox()
+        self.port.setRange(1, 65535)
+        self.port.setValue(5555)
+        self.device_list = QComboBox()
+        self.device_list.currentIndexChanged.connect(self.clear_preview)
+        form.addRow("ADB executable", self.adb_path)
+        form.addRow("Host", self.host)
+        form.addRow("Port", self.port)
+        form.addRow("Selected device", self.device_list)
+        layout.addLayout(form)
+        buttons = QHBoxLayout()
+        self.buttons = []
+        for text, action in (
+            ("Discover", self.refresh_devices),
+            ("Connect", self.connect_device),
+            ("Disconnect", self.disconnect_device),
+            ("Refresh info", self.refresh_info),
+            ("Capture", self.capture),
+        ):
+            button = QPushButton(text)
+            button.clicked.connect(action)
+            buttons.addWidget(button)
+            self.buttons.append(button)
+        layout.addLayout(buttons)
+        self.status = QLabel(
+            "Enter an ADB path or use adb from PATH, then discover devices."
+        )
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.info_label = QLabel("No device selected.")
+        self.info_label.setWordWrap(True)
+        layout.addWidget(self.info_label)
+        self.preview = QLabel("Screenshot preview")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setMinimumHeight(200)
+        self.preview.setObjectName("panel")
+        layout.addWidget(self.preview, 1)
+        self._set_enabled(True)
+
+    @property
+    def busy(self) -> bool:
+        return self.worker is not None
+
+    def _set_enabled(self, enabled: bool) -> None:
+        for control in [
+            self.adb_path,
+            self.host,
+            self.port,
+            self.device_list,
+            *self.buttons,
+        ]:
+            control.setEnabled(enabled)
+        if enabled:
+            selected = self.device_list.currentData() is not None
+            for button in self.buttons[2:]:
+                button.setEnabled(selected)
+
+    def _start(self, operation: Callable, callback: Callable) -> None:
+        if self.busy:
+            return
+        self.worker = AdbWorker(operation, self)
+        self.worker.succeeded.connect(callback)
+        self.worker.failed.connect(self.status.setText)
+        self.worker.finished.connect(self._finished)
+        self._set_enabled(False)
+        self.status.setText("Working…")
+        self.worker.start()
+
+    def _finished(self) -> None:
+        worker = self.worker
+        self.worker = None
+        self._set_enabled(True)
+        if worker:
+            worker.deleteLater()
+        self.idle.emit()
+
+    def cancel(self) -> None:
+        if self.worker:
+            self.worker.requestInterruption()
+            self.status.setText("Waiting for the current ADB command to finish…")
+
+    def clear_preview(self) -> None:
+        self.image = QPixmap()
+        self.preview.clear()
+        self.preview.setText("Screenshot preview")
+        self.info_label.setText(
+            "No device selected."
+            if self.device_list.currentData() is None
+            else "Select Refresh info to view device details."
+        )
+        if not self.busy:
+            self._set_enabled(True)
+
+    def refresh_devices(self) -> None:
+        client = self.client_factory(self.adb_path.text())
+
+        def show(devices):
+            selected = self.device_list.currentData()
+            self.device_list.clear()
+            for device in devices:
+                self.device_list.addItem(
+                    f"{device.serial}  ·  {device.state}  {device.details}",
+                    device.serial if device.state == "device" else None,
+                )
+            index = self.device_list.findData(selected) if selected else -1
+            self.device_list.setCurrentIndex(index if index >= 0 else -1)
+            self.status.setText(
+                f"Found {len(devices)} device(s). Select an online device."
+            )
+
+        self._start(lambda worker: client.devices(), show)
+
+    def connect_device(self) -> None:
+        client = self.client_factory(self.adb_path.text())
+        host, port = self.host.text(), self.port.value()
+
+        def connect(worker):
+            message = client.connect(host, port)
+            if worker.isInterruptionRequested():
+                return message, []
+            return message, client.devices()
+
+        def show(result):
+            message, devices = result
+            self.device_list.clear()
+            for device in devices:
+                self.device_list.addItem(
+                    f"{device.serial}  ·  {device.state}  {device.details}",
+                    device.serial if device.state == "device" else None,
+                )
+            self.device_list.setCurrentIndex(-1)
+            self.status.setText(message + " Select an online device.")
+
+        self._start(connect, show)
+
+    def disconnect_device(self) -> None:
+        serial = self.device_list.currentData()
+        if serial is None:
+            return
+        client = self.client_factory(self.adb_path.text())
+
+        def show(message):
+            self.device_list.removeItem(self.device_list.currentIndex())
+            self.clear_preview()
+            self.status.setText(message)
+
+        self._start(lambda worker: client.disconnect(serial), show)
+
+    def refresh_info(self) -> None:
+        serial = self.device_list.currentData()
+        if serial is None:
+            return
+        client = self.client_factory(self.adb_path.text())
+
+        def fetch(worker):
+            model = client.info(serial)
+            if worker.isInterruptionRequested():
+                return model, None
+            return model, client.resolution(serial)
+
+        def show(result):
+            model, size = result
+            self.info_label.setText(
+                f"{serial} · {model or 'Unknown model'} · {size[0]} × {size[1]}"
+            )
+            self.status.setText("Device information updated.")
+
+        self._start(fetch, show)
+
+    def capture(self) -> None:
+        serial = self.device_list.currentData()
+        if serial is None:
+            return
+        client = self.client_factory(self.adb_path.text())
+
+        def show(data):
+            image = QPixmap()
+            if not image.loadFromData(data, "PNG"):
+                self.status.setText("ADB returned an invalid screenshot.")
+                return
+            self.image = image
+            self._scale_preview()
+            self.status.setText("Screenshot captured.")
+
+        self._start(lambda worker: client.screenshot(serial), show)
+
+    def _scale_preview(self) -> None:
+        if not self.image.isNull():
+            self.preview.setPixmap(
+                self.image.scaled(
+                    self.preview.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._scale_preview()

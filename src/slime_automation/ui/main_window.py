@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slime_automation.ui.pages.devices import DevicesPage
 from slime_automation.ui.pages.placeholder import make_page
 
 PAGES = (
@@ -81,9 +82,16 @@ class MainWindow(QMainWindow):
         note.setObjectName("sidebarNote")
         side_layout.addWidget(note)
         self.pages = QStackedWidget()
+        self._close_pending = False
+        self.devices_page = DevicesPage()
+        self.devices_page.idle.connect(self._finish_close)
         for name, heading, description in PAGES:
             self.navigation.addItem(name)
-            self.pages.addWidget(make_page(name, heading, description))
+            self.pages.addWidget(
+                self.devices_page
+                if name == "Devices"
+                else make_page(name, heading, description)
+            )
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
         layout.addWidget(sidebar)
@@ -91,3 +99,15 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         stylesheet = Path(__file__).parent / "themes" / "dark.qss"
         self.setStyleSheet(stylesheet.read_text(encoding="utf-8"))
+
+    def closeEvent(self, event) -> None:
+        if self.devices_page.busy:
+            self._close_pending = True
+            self.devices_page.cancel()
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def _finish_close(self) -> None:
+        if self._close_pending:
+            self.close()

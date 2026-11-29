@@ -1,0 +1,115 @@
+"""Timeout-bounded ADB operations, independent of Qt."""
+
+import re
+import subprocess
+from dataclasses import dataclass
+
+
+class AdbError(Exception):
+    """An ADB operation failed or returned an unexpected response."""
+
+
+@dataclass(frozen=True)
+class Device:
+    serial: str
+    state: str
+    details: str = ""
+
+
+class AdbClient:
+    def __init__(self, executable: str = "adb", timeout: float = 8) -> None:
+        self.executable = executable.strip() or "adb"
+        self.timeout = timeout
+
+    def _run(self, *args: str) -> bytes:
+        try:
+            result = subprocess.run(
+                [self.executable, *args],
+                capture_output=True,
+                timeout=self.timeout,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except FileNotFoundError as exc:
+            raise AdbError("ADB executable not found. Check its path.") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise AdbError("ADB command timed out.") from exc
+        except OSError as exc:
+            raise AdbError(f"Could not run ADB: {exc}") from exc
+        if result.returncode:
+            raise AdbError(
+                result.stderr.decode("utf-8", errors="replace").strip()
+                or "ADB command failed."
+            )
+        return result.stdout
+
+    @staticmethod
+    def _serial(serial: str) -> str:
+        if not serial or serial.startswith("-") or any(c.isspace() for c in serial):
+            raise AdbError("Select a valid device first.")
+        return serial
+
+    @staticmethod
+    def _address(host: str, port: int) -> str:
+        host = host.strip()
+        if (
+            not host
+            or host.startswith("-")
+            or any(c.isspace() for c in host)
+            or not 1 <= port <= 65535
+        ):
+            raise AdbError("Enter a valid host and port (1–65535).")
+        return f"{host}:{port}"
+
+    def devices(self) -> list[Device]:
+        lines = (
+            self._run("devices", "-l").decode("utf-8", errors="replace").splitlines()
+        )
+        devices = []
+        for line in lines:
+            parts = line.split(maxsplit=2)
+            if len(parts) >= 2 and not line.startswith(("List of devices", "*")):
+                devices.append(
+                    Device(parts[0], parts[1], parts[2] if len(parts) > 2 else "")
+                )
+        return devices
+
+    def connect(self, host: str, port: int) -> str:
+        response = (
+            self._run("connect", self._address(host, port))
+            .decode("utf-8", errors="replace")
+            .strip()
+        )
+        if not response.lower().startswith(("connected to ", "already connected to ")):
+            raise AdbError(response or "ADB did not confirm the connection.")
+        return response
+
+    def disconnect(self, serial: str) -> str:
+        serial = self._serial(serial)
+        response = (
+            self._run("disconnect", serial).decode("utf-8", errors="replace").strip()
+        )
+        if not response.lower().startswith("disconnected "):
+            raise AdbError(response or "ADB did not confirm disconnection.")
+        return response
+
+    def info(self, serial: str) -> str:
+        return (
+            self._run(
+                "-s", self._serial(serial), "shell", "getprop", "ro.product.model"
+            )
+            .decode("utf-8", errors="replace")
+            .strip()
+        )
+
+    def resolution(self, serial: str) -> tuple[int, int]:
+        text = self._run("-s", self._serial(serial), "shell", "wm", "size").decode(
+            "utf-8", errors="replace"
+        )
+        matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", text)
+        if not matches:
+            raise AdbError("ADB returned an invalid screen size.")
+        return tuple(map(int, matches[-1]))
+
+    def screenshot(self, serial: str) -> bytes:
+        return self._run("-s", self._serial(serial), "exec-out", "screencap", "-p")
