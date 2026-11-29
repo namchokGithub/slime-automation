@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QLocale, Qt, QThread, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -74,6 +74,7 @@ class DevicesPage(QWidget):
         self.host = QLineEdit()
         self.host.setPlaceholderText("Host or IP address")
         self.port = QSpinBox()
+        self.port.setLocale(QLocale.c())
         self.port.setRange(1, 65535)
         self.port.setValue(5555)
         self._load_settings()

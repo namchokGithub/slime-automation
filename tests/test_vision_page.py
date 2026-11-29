@@ -62,3 +62,24 @@ def test_rejects_bad_partial_roi(tmp_path):
     assert not page.busy
     page.close()
     app.processEvents()
+
+
+def test_numeric_inputs_use_arabic_digits_with_localized_numerals():
+    from PySide6.QtCore import QLocale
+
+    from slime_automation.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    original = QLocale()
+    try:
+        QLocale.setDefault(QLocale(QLocale.Language.Arabic, QLocale.Country.Egypt))
+        window = MainWindow()
+        window.devices_page.port.setValue(6610)
+        window.vision_page.threshold.setValue(0.8)
+        assert window.devices_page.port.text() == "6610"
+        assert window.vision_page.threshold.text() == "0.80"
+        assert window.vision_page.roi_fields[0].validator().locale().zeroDigit() == "0"
+        window.close()
+        app.processEvents()
+    finally:
+        QLocale.setDefault(original)

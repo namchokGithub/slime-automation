@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QLocale, Qt, Signal
 from PySide6.QtGui import QColor, QIntValidator, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QDoubleSpinBox,
@@ -63,6 +63,7 @@ class VisionPage(QWidget):
         layout.addLayout(row)
         form = QFormLayout()
         self.threshold = QDoubleSpinBox()
+        self.threshold.setLocale(QLocale.c())
         self.threshold.setRange(0, 1)
         self.threshold.setSingleStep(0.05)
         self.threshold.setDecimals(2)
@@ -74,7 +75,9 @@ class VisionPage(QWidget):
             field = QLineEdit()
             field.setPlaceholderText(label)
             field.setAccessibleName("ROI " + label)
-            field.setValidator(QIntValidator(0, 100000, field))
+            validator = QIntValidator(0, 100000, field)
+            validator.setLocale(QLocale.c())
+            field.setValidator(validator)
             roi_row.addWidget(field)
             self.roi_fields.append(field)
         form.addRow("ROI (optional)", roi_row)
