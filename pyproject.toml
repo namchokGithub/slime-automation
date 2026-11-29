@@ -1,0 +1,23 @@
+[project]
+name = "slime-automation"
+version = "0.1.0"
+description = "Local desktop automation for SLIME: ISEKAI Memories"
+readme = "README.md"
+requires-python = ">=3.15,<3.16"
+dependencies = ["PySide6-Essentials>=6.10,<7"]
+
+[project.scripts]
+slime-automation = "slime_automation.app:main"
+
+[dependency-groups]
+dev = ["pytest>=9,<10", "ruff>=0.14,<1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+target-version = "py315"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

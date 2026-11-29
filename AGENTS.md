@@ -15,17 +15,17 @@ Shared instructions for AI coding agents working in this repository, regardless 
 
 - **Project:** Slime Automation
 - **Purpose:** A planned local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
-- **Current state:** Repository foundation only; no application code, dependency manifest, lockfile, or project scripts exist yet.
-- **Requirements and roadmap:** `PROMPT.md`.
+- **Current state:** Phase 0–1 desktop shell: application entry point, seven placeholder pages, dark theme, logging, and local tests. Automation is not implemented.
+- **Requirements and roadmap:** `Overview.md`.
 - **Phase 0–1 plan:** `docs/superpowers/plans/2026-11-29-phase-0-1.md`.
 
 ## Planned Tech Stack
 
-The following are requirements in `PROMPT.md`, not verified installed project dependencies: Python 3.12, PySide6 (Qt Widgets and QSS), OpenCV, NumPy, ADB, Pydantic, JSON, uv, Pytest, and Ruff. PyInstaller is planned for a later distribution phase. Target Windows 11 and BlueStacks 5.
+The following are requirements in `Overview.md`, not verified installed project dependencies: Python 3.15, PySide6 (Qt Widgets and QSS), OpenCV, NumPy, ADB, Pydantic, JSON, uv, Pytest, and Ruff. PySide6 Essentials, Pytest, and Ruff are configured for the shell. PyInstaller is planned for a later distribution phase. Target Windows 11 and BlueStacks 5.
 
 ## Commands
 
-No project commands are configured yet. Add verified commands here when the corresponding tooling and scripts exist.
+Run the app with `.venv\Scripts\python.exe -m slime_automation`, tests with `.venv\Scripts\python.exe -m pytest -q`, and lint with `.venv\Scripts\ruff.exe check .` on Windows after syncing dependencies.
 
 - Use existing project scripts, tooling, package manager, and lockfile conventions.
 - Respect project-specific testing and command restrictions.
@@ -40,9 +40,13 @@ slime-automation/
   README.md    # Project overview
   LICENSE      # License
   .gitignore   # Ignored files
+  pyproject.toml, uv.lock  # Dependencies and project configuration
+  src/slime_automation/    # Desktop application shell
+  tests/                   # Local tests
+  docs/                    # Plan and architecture notes
 ```
 
-The application directories in `PROMPT.md` are proposed, not yet implemented. Create directories only as needed.
+The remaining application directories in `Overview.md` are proposed, not yet implemented. Create directories only as needed.
 
 ## Architecture Rules
 
@@ -122,7 +126,7 @@ The application directories in `PROMPT.md` are proposed, not yet implemented. Cr
 
 ### Project Testing Policy
 
-PROMPT.md calls for tests of new or modified functionality and targeted test runs during development. Until explicitly approved, the policy below still applies to adding or updating automated tests.
+Overview.md calls for tests of new or modified functionality and targeted test runs during development. Until explicitly approved, the policy below still applies to adding or updating automated tests.
 
 Until a testing policy is established, ask before adding or updating automated tests or running tests that may affect external systems or data. Use safe, permitted local validation where available.
 

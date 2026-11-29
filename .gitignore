@@ -225,3 +225,5 @@ __marimo__/
 # IDE
 .vscode/
 *.DS_Store
+# Local uv cache
+.uv-cache/

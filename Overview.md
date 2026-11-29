@@ -23,7 +23,7 @@ The initial target is daily quest automation, specifically Predator Battle and B
 
 ## 2. Technology Stack
 
-- Language: Python 3.12
+- Language: Python 3.15
 - Desktop GUI: PySide6 (Qt Widgets)
 - UI Styling: Qt Style Sheets (QSS)
 - Computer Vision: OpenCV

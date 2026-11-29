@@ -1,0 +1,93 @@
+"""Main window and sidebar navigation."""
+
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QMainWindow,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from slime_automation.ui.pages.placeholder import make_page
+
+PAGES = (
+    (
+        "Dashboard",
+        "Overview",
+        "Device connection and automation are not available yet.",
+    ),
+    (
+        "Devices",
+        "Device management",
+        "Device discovery and screenshots will be available in a later phase.",
+    ),
+    (
+        "Workflows",
+        "Workflow library",
+        "Create and manage automation workflows in a later phase.",
+    ),
+    (
+        "Templates",
+        "Template library",
+        "Capture and manage visual templates in a later phase.",
+    ),
+    (
+        "Teach Mode",
+        "Teach a workflow",
+        "Build workflows from game screens in a later phase.",
+    ),
+    (
+        "Logs",
+        "Activity log",
+        "Execution logs will appear here when automation is available.",
+    ),
+    (
+        "Settings",
+        "Preferences",
+        "Application and device settings will be available in a later phase.",
+    ),
+)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Slime Automation")
+        self.resize(1000, 680)
+        self.setMinimumSize(680, 440)
+        root = QWidget()
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        sidebar = QWidget()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(210)
+        side_layout = QVBoxLayout(sidebar)
+        side_layout.setContentsMargins(16, 28, 16, 20)
+        brand = QLabel("SLIME  /  AUTOMATION")
+        brand.setObjectName("brand")
+        side_layout.addWidget(brand)
+        subtitle = QLabel("LOCAL CONTROL")
+        subtitle.setObjectName("subtitle")
+        side_layout.addWidget(subtitle)
+        self.navigation = QListWidget()
+        self.navigation.setAccessibleName("Main navigation")
+        side_layout.addWidget(self.navigation, 1)
+        note = QLabel("Desktop companion\nPhase 01 · Application shell")
+        note.setObjectName("sidebarNote")
+        side_layout.addWidget(note)
+        self.pages = QStackedWidget()
+        for name, heading, description in PAGES:
+            self.navigation.addItem(name)
+            self.pages.addWidget(make_page(name, heading, description))
+        self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.navigation.setCurrentRow(0)
+        layout.addWidget(sidebar)
+        layout.addWidget(self.pages, 1)
+        self.setCentralWidget(root)
+        stylesheet = Path(__file__).parent / "themes" / "dark.qss"
+        self.setStyleSheet(stylesheet.read_text(encoding="utf-8"))

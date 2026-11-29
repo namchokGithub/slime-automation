@@ -1,0 +1,15 @@
+QWidget { background: #111722; color: #e9eff7; font-family: "Segoe UI"; font-size: 14px; }
+QWidget#sidebar { background: #192231; border-right: 1px solid #304052; }
+QLabel#brand { color: #eaf7f5; font-size: 13px; font-weight: 700; }
+QLabel#subtitle, QLabel#sidebarNote { color: #a2b3c3; font-size: 11px; }
+QListWidget { background: transparent; border: none; outline: none; margin-top: 30px; }
+QListWidget::item { color: #c0cbd7; padding: 11px 12px; border-radius: 5px; }
+QListWidget::item:hover { background: #263749; }
+QListWidget::item:selected { background: #315b60; color: white; font-weight: 600; }
+QListWidget::item:focus { border: 2px solid #93e0c9; }
+QLabel#eyebrow { color: #87d4bc; font-size: 11px; font-weight: 700; }
+QLabel#pageTitle { font-size: 30px; font-weight: 700; }
+QLabel#intro, QLabel#panelText { color: #bac8d6; }
+QFrame#panel { background: #1a2634; border: 1px solid #34495a; border-radius: 8px; }
+QFrame#panel QLabel { background: transparent; border: none; }
+QLabel#status { color: #94d9c1; font-size: 11px; font-weight: 700; }
