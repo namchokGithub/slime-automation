@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QLocale, Qt, Signal
 from PySide6.QtGui import QColor, QIntValidator, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.ui.pages.devices import AdbWorker
+from slime_automation.ui.widgets.template_library import TemplateLibrary
 from slime_automation.vision.matching import (
     decode_png,
     find_templates,
@@ -43,6 +45,10 @@ class VisionPage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
+        self.library = TemplateLibrary()
+        self.library.use_template.connect(self.use_saved_template)
+        self.library.template_deleted.connect(self.remove_deleted_template)
+        layout.addWidget(self.library)
         title = QLabel("Template matching")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
@@ -69,6 +75,9 @@ class VisionPage(QWidget):
         self.threshold.setDecimals(2)
         self.threshold.setValue(0.8)
         form.addRow("Match threshold", self.threshold)
+        self.multi_scale = QCheckBox("Search multiple sizes (50–200%)")
+        self.multi_scale.setChecked(True)
+        form.addRow("", self.multi_scale)
         roi_row = QHBoxLayout()
         self.roi_fields = []
         for label in ("X", "Y", "Width", "Height"):
@@ -99,8 +108,10 @@ class VisionPage(QWidget):
         return self.worker is not None
 
     def _enabled(self) -> None:
+        self.library.setEnabled(not self.busy)
         self.choose_button.setEnabled(not self.busy)
         self.threshold.setEnabled(not self.busy)
+        self.multi_scale.setEnabled(not self.busy)
         for field in self.roi_fields:
             field.setEnabled(not self.busy)
         self.run_button.setEnabled(
@@ -110,6 +121,7 @@ class VisionPage(QWidget):
     def set_screenshot(self, data: bytes) -> None:
         self.generation += 1
         self.screenshot = data
+        self.library.set_screenshot(data)
         self.source_label.setText(
             "Using latest device screenshot." if data else "No screenshot captured."
         )
@@ -125,6 +137,14 @@ class VisionPage(QWidget):
         )
         if names:
             self.set_templates([Path(name) for name in names])
+
+    def use_saved_template(self, path: Path, threshold: float) -> None:
+        self.set_templates([path])
+        self.threshold.setValue(threshold)
+
+    def remove_deleted_template(self, path: Path) -> None:
+        if path in self.paths:
+            self.set_templates([item for item in self.paths if item != path])
 
     def set_templates(self, paths: list[Path]) -> None:
         self.paths = paths
@@ -148,6 +168,7 @@ class VisionPage(QWidget):
         roi = tuple(map(int, values)) if all(values) else None
         screenshot, paths = self.screenshot, tuple(self.paths)
         threshold, generation = self.threshold.value(), self.generation
+        multi_scale = self.multi_scale.isChecked()
 
         def operation(worker):
             image = decode_png(screenshot)
@@ -156,7 +177,14 @@ class VisionPage(QWidget):
                 if worker.isInterruptionRequested():
                     return []
                 templates[str(path)] = load_png(path)
-            return find_templates(image, templates, threshold, roi)
+            return find_templates(
+                image,
+                templates,
+                threshold,
+                roi,
+                multi_scale=multi_scale,
+                cancelled=worker.isInterruptionRequested,
+            )
 
         def show(matches):
             if generation != self.generation:
@@ -173,7 +201,7 @@ class VisionPage(QWidget):
             if matches:
                 self.status.setText(
                     "\n".join(
-                        f"{Path(m.name).name}: {m.score:.3f} · ({m.bounds[0]}, {m.bounds[1]}) · center {m.center}"
+                        f"{Path(m.name).name}: {m.score:.3f} · size {m.scale:.0%} · ({m.bounds[0]}, {m.bounds[1]}) · center {m.center}"
                         for m in matches
                     )
                 )

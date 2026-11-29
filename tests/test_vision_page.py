@@ -83,3 +83,49 @@ def test_numeric_inputs_use_arabic_digits_with_localized_numerals():
         app.processEvents()
     finally:
         QLocale.setDefault(original)
+
+
+def test_multiscale_enabled_by_default_and_shows_size(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    rng = np.random.default_rng(123)
+    template = rng.integers(0, 256, (40, 50, 3), dtype=np.uint8)
+    image = rng.integers(0, 100, (100, 130, 3), dtype=np.uint8)
+    image[45:77, 60:100] = cv2.resize(template, (40, 32), interpolation=cv2.INTER_AREA)
+    _, screen = cv2.imencode(".png", image)
+    _, data = cv2.imencode(".png", template)
+    path = tmp_path / "item.png"
+    path.write_bytes(data.tobytes())
+    page = VisionPage()
+    assert page.multi_scale.isChecked()
+    page.set_screenshot(screen.tobytes())
+    page.set_templates([path])
+    page.threshold.setValue(0.95)
+    page.run_match()
+    deadline = time.monotonic() + 5
+    while page.busy and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    app.processEvents()
+    assert "80%" in page.status.text()
+    page.close()
+
+
+def test_library_screenshot_and_matching_integration(tmp_path):
+    from slime_automation.storage.templates import TemplateStore
+
+    app = QApplication.instance() or QApplication([])
+    page = VisionPage()
+    page.library.store = TemplateStore(tmp_path)
+    image = np.random.default_rng(11).integers(0, 256, (40, 40, 3), dtype=np.uint8)
+    _, encoded = cv2.imencode(".png", image)
+    item = page.library.store.create(encoded.tobytes(), "Icon", "Test", 0.91)
+    page.library.refresh(item.id)
+    page.set_screenshot(encoded.tobytes())
+    assert page.library.create_button.isEnabled()
+    page.library.use_selected()
+    assert page.paths == [item.path]
+    assert page.threshold.value() == 0.91
+    page.set_screenshot(b"")
+    assert not page.library.create_button.isEnabled()
+    page.close()
+    app.processEvents()

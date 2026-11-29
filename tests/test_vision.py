@@ -56,3 +56,36 @@ def test_png_loading_and_bad_files(tmp_path):
     path.write_bytes(b"bad")
     with pytest.raises(MatchError):
         load_png(path)
+
+
+def test_multiscale_finds_resized_template_in_roi():
+    rng = np.random.default_rng(123)
+    template = rng.integers(0, 256, (40, 50, 3), dtype=np.uint8)
+    reduced = cv2.resize(template, (40, 32), interpolation=cv2.INTER_AREA)
+    image = rng.integers(0, 100, (100, 130, 3), dtype=np.uint8)
+    image[45:77, 60:100] = reduced
+    assert not find_templates(image, {"item": template}, threshold=0.95)
+    match = find_templates(
+        image,
+        {"item": template},
+        threshold=0.95,
+        roi=(50, 35, 60, 50),
+        multi_scale=True,
+    )[0]
+    assert match.bounds == (60, 45, 40, 32)
+    assert match.scale == pytest.approx(0.8)
+
+
+def test_multiscale_search_is_cooperatively_cancelled():
+    image, template = sample()
+    checks = []
+
+    def cancelled():
+        checks.append(True)
+        return len(checks) > 3
+
+    assert (
+        find_templates(image, {"item": template}, multi_scale=True, cancelled=cancelled)
+        == []
+    )
+    assert len(checks) == 4
