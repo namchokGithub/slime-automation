@@ -113,3 +113,29 @@ class AdbClient:
 
     def screenshot(self, serial: str) -> bytes:
         return self._run("-s", self._serial(serial), "exec-out", "screencap", "-p")
+
+    @staticmethod
+    def _input_numbers(*values: int) -> None:
+        if any(type(value) is not int or value < 0 for value in values):
+            raise AdbError(
+                "Input coordinates and duration must be non-negative integers."
+            )
+
+    def tap(self, serial: str, x: int, y: int) -> None:
+        self._input_numbers(x, y)
+        self._run("-s", self._serial(serial), "shell", "input", "tap", str(x), str(y))
+
+    def swipe(
+        self, serial: str, x1: int, y1: int, x2: int, y2: int, duration_ms: int
+    ) -> None:
+        self._input_numbers(x1, y1, x2, y2, duration_ms)
+        if duration_ms == 0:
+            raise AdbError("Swipe duration must be positive.")
+        self._run(
+            "-s",
+            self._serial(serial),
+            "shell",
+            "input",
+            "swipe",
+            *(str(value) for value in (x1, y1, x2, y2, duration_ms)),
+        )

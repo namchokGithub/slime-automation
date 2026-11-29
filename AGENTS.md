@@ -15,13 +15,13 @@ Shared instructions for AI coding agents working in this repository, regardless 
 
 - **Project:** Slime Automation
 - **Purpose:** A planned local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
-- **Current state:** Desktop shell with an ADB Devices page, template matching, dark theme, logging, and local tests. Workflow automation is not implemented.
+- **Current state:** Desktop shell with ADB device management, template matching, and a workflow engine API. Game workflows and workflow execution through the GUI are not implemented.
 - **Requirements and roadmap:** `Overview.md`.
 - **Phase 0–1 plan:** `docs/superpowers/plans/2026-11-29-phase-0-1.md`.
 
 ## Planned Tech Stack
 
-The following are requirements in `Overview.md`, not verified installed project dependencies: Python 3.15, PySide6 (Qt Widgets and QSS), OpenCV, NumPy, ADB, Pydantic, JSON, uv, Pytest, and Ruff. PySide6 Essentials, Pytest, and Ruff are configured for the shell. PyInstaller is planned for a later distribution phase. Target Windows 11 and BlueStacks 5.
+The following are requirements in `Overview.md`, not verified installed project dependencies: Python 3.15, PySide6 (Qt Widgets and QSS), OpenCV, NumPy, ADB, Pydantic, JSON, uv, Pytest, and Ruff. PySide6 Essentials, OpenCV, NumPy, Pydantic, Pytest, and Ruff are configured in the project. PyInstaller is planned for a later distribution phase. Target Windows 11 and BlueStacks 5.
 
 ## Commands
 

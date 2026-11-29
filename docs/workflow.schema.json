@@ -1,0 +1,817 @@
+{
+  "$defs": {
+    "Condition": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "condition",
+          "title": "Action",
+          "type": "string"
+        },
+        "template": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Template",
+          "type": "string"
+        },
+        "roi": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roi"
+        },
+        "threshold": {
+          "default": 0.8,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "then": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "condition": "#/$defs/Condition",
+                "detect": "#/$defs/Detect",
+                "loop": "#/$defs/Loop",
+                "run_workflow": "#/$defs/RunWorkflow",
+                "stop": "#/$defs/Stop",
+                "swipe": "#/$defs/Swipe",
+                "tap": "#/$defs/Tap",
+                "tap_template": "#/$defs/TapTemplate",
+                "wait": "#/$defs/Wait",
+                "wait_for": "#/$defs/WaitFor"
+              },
+              "propertyName": "action"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Tap"
+              },
+              {
+                "$ref": "#/$defs/TapTemplate"
+              },
+              {
+                "$ref": "#/$defs/Swipe"
+              },
+              {
+                "$ref": "#/$defs/Wait"
+              },
+              {
+                "$ref": "#/$defs/WaitFor"
+              },
+              {
+                "$ref": "#/$defs/Detect"
+              },
+              {
+                "$ref": "#/$defs/Condition"
+              },
+              {
+                "$ref": "#/$defs/Loop"
+              },
+              {
+                "$ref": "#/$defs/RunWorkflow"
+              },
+              {
+                "$ref": "#/$defs/Stop"
+              }
+            ]
+          },
+          "maxItems": 100,
+          "title": "Then",
+          "type": "array"
+        },
+        "otherwise": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "condition": "#/$defs/Condition",
+                "detect": "#/$defs/Detect",
+                "loop": "#/$defs/Loop",
+                "run_workflow": "#/$defs/RunWorkflow",
+                "stop": "#/$defs/Stop",
+                "swipe": "#/$defs/Swipe",
+                "tap": "#/$defs/Tap",
+                "tap_template": "#/$defs/TapTemplate",
+                "wait": "#/$defs/Wait",
+                "wait_for": "#/$defs/WaitFor"
+              },
+              "propertyName": "action"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Tap"
+              },
+              {
+                "$ref": "#/$defs/TapTemplate"
+              },
+              {
+                "$ref": "#/$defs/Swipe"
+              },
+              {
+                "$ref": "#/$defs/Wait"
+              },
+              {
+                "$ref": "#/$defs/WaitFor"
+              },
+              {
+                "$ref": "#/$defs/Detect"
+              },
+              {
+                "$ref": "#/$defs/Condition"
+              },
+              {
+                "$ref": "#/$defs/Loop"
+              },
+              {
+                "$ref": "#/$defs/RunWorkflow"
+              },
+              {
+                "$ref": "#/$defs/Stop"
+              }
+            ]
+          },
+          "maxItems": 100,
+          "title": "Otherwise",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "template"
+      ],
+      "title": "Condition",
+      "type": "object"
+    },
+    "Detect": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "detect",
+          "title": "Action",
+          "type": "string"
+        },
+        "template": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Template",
+          "type": "string"
+        },
+        "roi": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roi"
+        },
+        "threshold": {
+          "default": 0.8,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "template"
+      ],
+      "title": "Detect",
+      "type": "object"
+    },
+    "Loop": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "loop",
+          "title": "Action",
+          "type": "string"
+        },
+        "count": {
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "steps": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "condition": "#/$defs/Condition",
+                "detect": "#/$defs/Detect",
+                "loop": "#/$defs/Loop",
+                "run_workflow": "#/$defs/RunWorkflow",
+                "stop": "#/$defs/Stop",
+                "swipe": "#/$defs/Swipe",
+                "tap": "#/$defs/Tap",
+                "tap_template": "#/$defs/TapTemplate",
+                "wait": "#/$defs/Wait",
+                "wait_for": "#/$defs/WaitFor"
+              },
+              "propertyName": "action"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Tap"
+              },
+              {
+                "$ref": "#/$defs/TapTemplate"
+              },
+              {
+                "$ref": "#/$defs/Swipe"
+              },
+              {
+                "$ref": "#/$defs/Wait"
+              },
+              {
+                "$ref": "#/$defs/WaitFor"
+              },
+              {
+                "$ref": "#/$defs/Detect"
+              },
+              {
+                "$ref": "#/$defs/Condition"
+              },
+              {
+                "$ref": "#/$defs/Loop"
+              },
+              {
+                "$ref": "#/$defs/RunWorkflow"
+              },
+              {
+                "$ref": "#/$defs/Stop"
+              }
+            ]
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "count",
+        "steps"
+      ],
+      "title": "Loop",
+      "type": "object"
+    },
+    "RunWorkflow": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "run_workflow",
+          "title": "Action",
+          "type": "string"
+        },
+        "workflow": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Workflow",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "workflow"
+      ],
+      "title": "RunWorkflow",
+      "type": "object"
+    },
+    "Stop": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "stop",
+          "title": "Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "action"
+      ],
+      "title": "Stop",
+      "type": "object"
+    },
+    "Swipe": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "expected_state": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Expected State",
+          "type": "string"
+        },
+        "expected_next": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,80}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Next"
+        },
+        "timeout": {
+          "default": 30,
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "action": {
+          "const": "swipe",
+          "title": "Action",
+          "type": "string"
+        },
+        "x1": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "X1",
+          "type": "integer"
+        },
+        "y1": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Y1",
+          "type": "integer"
+        },
+        "x2": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "X2",
+          "type": "integer"
+        },
+        "y2": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Y2",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "exclusiveMinimum": 0,
+          "maximum": 60000,
+          "title": "Duration Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "expected_state",
+        "action",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "duration_ms"
+      ],
+      "title": "Swipe",
+      "type": "object"
+    },
+    "Tap": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "expected_state": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Expected State",
+          "type": "string"
+        },
+        "expected_next": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,80}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Next"
+        },
+        "timeout": {
+          "default": 30,
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "action": {
+          "const": "tap",
+          "title": "Action",
+          "type": "string"
+        },
+        "x": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "X",
+          "type": "integer"
+        },
+        "y": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "expected_state",
+        "action",
+        "x",
+        "y"
+      ],
+      "title": "Tap",
+      "type": "object"
+    },
+    "TapTemplate": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "expected_state": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Expected State",
+          "type": "string"
+        },
+        "expected_next": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,80}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Next"
+        },
+        "timeout": {
+          "default": 30,
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "action": {
+          "const": "tap_template",
+          "title": "Action",
+          "type": "string"
+        },
+        "template": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Template",
+          "type": "string"
+        },
+        "roi": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roi"
+        },
+        "threshold": {
+          "default": 0.8,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "expected_state",
+        "action",
+        "template"
+      ],
+      "title": "TapTemplate",
+      "type": "object"
+    },
+    "Wait": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "wait",
+          "title": "Action",
+          "type": "string"
+        },
+        "seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "title": "Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "seconds"
+      ],
+      "title": "Wait",
+      "type": "object"
+    },
+    "WaitFor": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "wait_for",
+          "title": "Action",
+          "type": "string"
+        },
+        "template": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Template",
+          "type": "string"
+        },
+        "roi": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roi"
+        },
+        "timeout": {
+          "default": 30,
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "retry_limit": {
+          "default": 0,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Retry Limit",
+          "type": "integer"
+        },
+        "threshold": {
+          "default": 0.8,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "template"
+      ],
+      "title": "WaitFor",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^[A-Za-z0-9_-]{1,80}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "steps": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "condition": "#/$defs/Condition",
+            "detect": "#/$defs/Detect",
+            "loop": "#/$defs/Loop",
+            "run_workflow": "#/$defs/RunWorkflow",
+            "stop": "#/$defs/Stop",
+            "swipe": "#/$defs/Swipe",
+            "tap": "#/$defs/Tap",
+            "tap_template": "#/$defs/TapTemplate",
+            "wait": "#/$defs/Wait",
+            "wait_for": "#/$defs/WaitFor"
+          },
+          "propertyName": "action"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Tap"
+          },
+          {
+            "$ref": "#/$defs/TapTemplate"
+          },
+          {
+            "$ref": "#/$defs/Swipe"
+          },
+          {
+            "$ref": "#/$defs/Wait"
+          },
+          {
+            "$ref": "#/$defs/WaitFor"
+          },
+          {
+            "$ref": "#/$defs/Detect"
+          },
+          {
+            "$ref": "#/$defs/Condition"
+          },
+          {
+            "$ref": "#/$defs/Loop"
+          },
+          {
+            "$ref": "#/$defs/RunWorkflow"
+          },
+          {
+            "$ref": "#/$defs/Stop"
+          }
+        ]
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Steps",
+      "type": "array"
+    },
+    "max_steps": {
+      "default": 1000,
+      "maximum": 10000,
+      "minimum": 1,
+      "title": "Max Steps",
+      "type": "integer"
+    },
+    "timeout": {
+      "default": 600,
+      "exclusiveMinimum": 0,
+      "maximum": 3600,
+      "title": "Timeout",
+      "type": "number"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "steps"
+  ],
+  "title": "Workflow",
+  "type": "object"
+}

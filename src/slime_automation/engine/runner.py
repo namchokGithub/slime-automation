@@ -1,0 +1,319 @@
+"""Synchronous, cancellable workflow runner, independent of the GUI."""
+
+import logging
+import threading
+import time
+from collections.abc import Mapping
+from typing import Protocol
+
+from slime_automation.engine.device_lock import DeviceLocks
+from slime_automation.engine.models import (
+    Condition,
+    Detect,
+    Loop,
+    RunWorkflow,
+    Stop,
+    Swipe,
+    Tap,
+    TapTemplate,
+    Wait,
+    WaitFor,
+    Workflow,
+)
+
+
+class WorkflowError(RuntimeError):
+    """Workflow stopped because a safety condition or step failed."""
+
+
+class WorkflowStopped(WorkflowError):
+    """The user requested cancellation."""
+
+
+class DeviceAdapter(Protocol):
+    def detect(
+        self,
+        serial: str,
+        template: str,
+        threshold: float,
+        roi: tuple[int, int, int, int] | None = None,
+    ) -> tuple[int, int] | None: ...
+    def tap(self, serial: str, x: int, y: int) -> None: ...
+    def swipe(
+        self, serial: str, x1: int, y1: int, x2: int, y2: int, duration: int
+    ) -> None: ...
+    def is_connected(self, serial: str) -> bool: ...
+
+
+class WorkflowRunner:
+    def __init__(
+        self,
+        device: DeviceAdapter,
+        workflows: Mapping[str, Workflow] | None = None,
+        *,
+        poll_interval: float = 0.25,
+    ) -> None:
+        if not 0.01 <= poll_interval <= 10:
+            raise ValueError("Poll interval must be between .01 and 10 seconds.")
+        self.device = device
+        self.workflows = dict(workflows or {})
+        self.poll_interval = poll_interval
+        self.control = threading.Condition()
+        self.paused = False
+        self.pause_epoch = 0
+        self.stopped = False
+        self.running = False
+        self.count = 0
+        self.last_diagnostic: bytes | None = None
+
+    def pause(self) -> None:
+        with self.control:
+            self.paused = True
+            self.pause_epoch += 1
+            self.control.notify_all()
+
+    def resume(self) -> None:
+        with self.control:
+            self.paused = False
+            self.control.notify_all()
+
+    def stop(self) -> None:
+        with self.control:
+            self.stopped = True
+            self.control.notify_all()
+
+    def _check(self, serial: str, deadline: float) -> None:
+        with self.control:
+            while self.paused and not self.stopped:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise WorkflowError("Workflow timed out while paused.")
+                self.control.wait(min(self.poll_interval, remaining))
+            if self.stopped:
+                raise WorkflowStopped("Workflow stopped by user.")
+        if time.monotonic() >= deadline:
+            raise WorkflowError("Workflow timed out.")
+        if not self.device.is_connected(serial):
+            raise WorkflowError("Device disconnected.")
+
+    def _wait(self, seconds: float, serial: str, deadline: float) -> None:
+        end = min(time.monotonic() + seconds, deadline)
+        while time.monotonic() < end:
+            self._check(serial, deadline)
+            with self.control:
+                self.control.wait(
+                    min(self.poll_interval, max(0, end - time.monotonic()))
+                )
+        self._check(serial, deadline)
+
+    def _resolve(self, workflow: Workflow, active: set[str]) -> None:
+        if workflow.id in active:
+            raise WorkflowError("Recursive workflow reference is not allowed.")
+        active = active | {workflow.id}
+
+        def walk(steps):
+            for step in steps:
+                if isinstance(step, RunWorkflow):
+                    child = self.workflows.get(step.workflow)
+                    if child is None or child.id != step.workflow:
+                        raise WorkflowError(f"Workflow not found: {step.workflow}")
+                    self._resolve(child, active)
+                elif isinstance(step, Loop):
+                    walk(step.steps)
+                elif isinstance(step, Condition):
+                    walk(step.then)
+                    walk(step.otherwise)
+
+        walk(workflow.steps)
+
+    def run(self, workflow: Workflow, serial: str, *, dry_run: bool) -> None:
+        if not isinstance(workflow, Workflow):
+            raise TypeError("A validated Workflow is required.")
+        if type(dry_run) is not bool:
+            raise TypeError("dry_run must be a boolean.")
+        if not serial or serial != serial.strip():
+            raise WorkflowError("An explicitly selected device is required.")
+        with self.control:
+            if self.running:
+                raise WorkflowError("This runner is already in use.")
+            self.running, self.stopped, self.paused = True, False, False
+        try:
+            try:
+                workflow = Workflow.model_validate(
+                    workflow.model_dump(mode="json", warnings=False)
+                )
+                self.workflows = {
+                    key: Workflow.model_validate(
+                        value.model_dump(mode="json", warnings=False)
+                    )
+                    for key, value in self.workflows.items()
+                }
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise WorkflowError("Invalid workflow definition.") from exc
+            self._resolve(workflow, set())
+            with DeviceLocks().acquire(serial):
+                self.count = 0
+                self.last_diagnostic = None
+                try:
+                    self._execute(
+                        workflow.steps,
+                        serial,
+                        dry_run,
+                        time.monotonic() + workflow.timeout,
+                        workflow.max_steps,
+                    )
+                except WorkflowStopped:
+                    raise
+                except Exception:
+                    capture = getattr(self.device, "capture_diagnostic", None)
+                    if callable(capture):
+                        try:
+                            self.last_diagnostic = capture(serial)
+                        except Exception:  # noqa: BLE001 - retain the original failure
+                            logging.getLogger("slime_automation.engine").warning(
+                                "Could not capture workflow diagnostic screenshot."
+                            )
+                    raise
+        finally:
+            with self.control:
+                self.running = False
+
+    def _detect(
+        self, serial: str, template: str, threshold: float, deadline: float, roi=None
+    ):
+        while True:
+            self._check(serial, deadline)
+            with self.control:
+                epoch = self.pause_epoch
+            result = self.device.detect(
+                serial, template, threshold, tuple(roi) if roi is not None else None
+            )
+            self._check(serial, deadline)
+            with self.control:
+                if not self.paused and epoch == self.pause_epoch:
+                    return result
+
+    def _wait_for(
+        self, serial: str, template: str, threshold: float, deadline: float, roi=None
+    ) -> None:
+        while True:
+            if self._detect(serial, template, threshold, deadline, roi) is not None:
+                return
+            self._wait(self.poll_interval, serial, deadline)
+
+    def _execute(
+        self, steps, serial: str, dry_run: bool, deadline: float, limit: int
+    ) -> None:
+        for step in steps:
+            self._check(serial, deadline)
+            self.count += 1
+            if self.count > limit:
+                raise WorkflowError("Maximum step limit reached.")
+            if isinstance(step, Stop):
+                raise WorkflowStopped("Workflow stopped by stop step.")
+            if isinstance(step, Wait):
+                self._wait(step.seconds, serial, deadline)
+            elif isinstance(step, WaitFor):
+                for attempt in range(step.retry_limit + 1):
+                    attempt_deadline = min(deadline, time.monotonic() + step.timeout)
+                    try:
+                        self._wait_for(
+                            serial,
+                            step.template,
+                            step.threshold,
+                            attempt_deadline,
+                            step.roi,
+                        )
+                        break
+                    except WorkflowStopped:
+                        raise
+                    except WorkflowError:
+                        if (
+                            time.monotonic() < attempt_deadline
+                            or time.monotonic() >= deadline
+                            or attempt == step.retry_limit
+                        ):
+                            raise
+            elif isinstance(step, Detect):
+                if (
+                    self._detect(
+                        serial, step.template, step.threshold, deadline, step.roi
+                    )
+                    is None
+                ):
+                    raise WorkflowError(f"Template not detected: {step.template}")
+            elif isinstance(step, Condition):
+                found = (
+                    self._detect(
+                        serial, step.template, step.threshold, deadline, step.roi
+                    )
+                    is not None
+                )
+                self._execute(
+                    step.then if found else step.otherwise,
+                    serial,
+                    dry_run,
+                    deadline,
+                    limit,
+                )
+            elif isinstance(step, Loop):
+                for _ in range(step.count):
+                    self._execute(step.steps, serial, dry_run, deadline, limit)
+            elif isinstance(step, RunWorkflow):
+                child = self.workflows[step.workflow]
+                self._execute(
+                    child.steps,
+                    serial,
+                    dry_run,
+                    min(deadline, time.monotonic() + child.timeout),
+                    min(limit, self.count + child.max_steps),
+                )
+            elif isinstance(step, (Tap, TapTemplate, Swipe)):
+                while True:
+                    self._check(serial, deadline)
+                    with self.control:
+                        epoch = self.pause_epoch
+                    state = self._detect(serial, step.expected_state, 0.8, deadline)
+                    target = (
+                        self._detect(
+                            serial, step.template, step.threshold, deadline, step.roi
+                        )
+                        if isinstance(step, TapTemplate)
+                        else None
+                    )
+                    self._check(serial, deadline)
+                    with self.control:
+                        if self.paused or self.pause_epoch != epoch:
+                            continue
+                        if self.stopped:
+                            raise WorkflowStopped("Workflow stopped by user.")
+                        if state is None:
+                            raise WorkflowError(
+                                f"Unexpected screen: {step.expected_state} not detected."
+                            )
+                        if isinstance(step, TapTemplate) and target is None:
+                            raise WorkflowError(
+                                f"Template not detected: {step.template}"
+                            )
+                        if not dry_run:
+                            if isinstance(step, Tap):
+                                self.device.tap(serial, step.x, step.y)
+                            elif isinstance(step, TapTemplate):
+                                self.device.tap(serial, *target)
+                            else:
+                                self.device.swipe(
+                                    serial,
+                                    step.x1,
+                                    step.y1,
+                                    step.x2,
+                                    step.y2,
+                                    step.duration_ms,
+                                )
+                    break
+                if not dry_run and step.expected_next:
+                    self._wait_for(
+                        serial,
+                        step.expected_next,
+                        0.8,
+                        min(deadline, time.monotonic() + step.timeout),
+                    )

@@ -76,3 +76,36 @@ def test_missing_adb_and_invalid_size(monkeypatch):
     monkeypatch.setattr(subprocess, "run", malformed)
     with pytest.raises(AdbError, match="invalid screen size"):
         AdbClient().resolution("device1")
+
+
+def test_tap_and_swipe_target_explicit_device(monkeypatch):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    client = AdbClient()
+    client.tap("serial-1", 120, 40)
+    client.swipe("serial-1", 1, 2, 30, 40, 250)
+    assert calls == [
+        ["adb", "-s", "serial-1", "shell", "input", "tap", "120", "40"],
+        [
+            "adb",
+            "-s",
+            "serial-1",
+            "shell",
+            "input",
+            "swipe",
+            "1",
+            "2",
+            "30",
+            "40",
+            "250",
+        ],
+    ]
+    with pytest.raises(AdbError):
+        client.tap("", 1, 1)
+    with pytest.raises(AdbError):
+        client.swipe("serial-1", -1, 2, 3, 4, 100)

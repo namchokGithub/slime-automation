@@ -1,0 +1,142 @@
+"""Strict, serializable workflow definitions."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
+Seconds = Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)]
+Coordinate = Annotated[int, Field(ge=0, le=100000)]
+
+
+class Step(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Identifier
+    name: str = Field(default="", max_length=120)
+
+    @model_validator(mode="after")
+    def validate_roi(self):
+        roi = getattr(self, "roi", None)
+        if roi is not None and (roi[2] < 1 or roi[3] < 1):
+            raise ValueError("ROI width and height must be positive.")
+        return self
+
+
+class Guarded(Step):
+    expected_state: Identifier
+    expected_next: Identifier | None = None
+    timeout: Seconds = 30
+
+
+class Tap(Guarded):
+    action: Literal["tap"]
+    x: Coordinate
+    y: Coordinate
+
+
+class TapTemplate(Guarded):
+    action: Literal["tap_template"]
+    template: Identifier
+    roi: list[Coordinate] | None = Field(default=None, min_length=4, max_length=4)
+    threshold: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
+
+
+class Swipe(Guarded):
+    action: Literal["swipe"]
+    x1: Coordinate
+    y1: Coordinate
+    x2: Coordinate
+    y2: Coordinate
+    duration_ms: int = Field(gt=0, le=60000)
+
+
+class Wait(Step):
+    action: Literal["wait"]
+    seconds: Seconds
+
+
+class WaitFor(Step):
+    action: Literal["wait_for"]
+    template: Identifier
+    roi: list[Coordinate] | None = Field(default=None, min_length=4, max_length=4)
+    timeout: Seconds = 30
+    retry_limit: int = Field(default=0, ge=0, le=10)
+    threshold: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
+
+
+class Detect(Step):
+    action: Literal["detect"]
+    template: Identifier
+    roi: list[Coordinate] | None = Field(default=None, min_length=4, max_length=4)
+    threshold: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
+
+
+class Condition(Step):
+    action: Literal["condition"]
+    template: Identifier
+    roi: list[Coordinate] | None = Field(default=None, min_length=4, max_length=4)
+    threshold: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
+    then: list[WorkflowStep] = Field(default_factory=list, max_length=100)
+    otherwise: list[WorkflowStep] = Field(default_factory=list, max_length=100)
+
+
+class Loop(Step):
+    action: Literal["loop"]
+    count: int = Field(ge=1, le=100)
+    steps: list[WorkflowStep] = Field(min_length=1, max_length=100)
+
+
+class RunWorkflow(Step):
+    action: Literal["run_workflow"]
+    workflow: Identifier
+
+
+class Stop(Step):
+    action: Literal["stop"]
+
+
+WorkflowStep = Annotated[
+    Tap
+    | TapTemplate
+    | Swipe
+    | Wait
+    | WaitFor
+    | Detect
+    | Condition
+    | Loop
+    | RunWorkflow
+    | Stop,
+    Field(discriminator="action"),
+]
+
+
+class Workflow(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Identifier
+    name: str = Field(min_length=1, max_length=120)
+    steps: list[WorkflowStep] = Field(min_length=1, max_length=100)
+    max_steps: int = Field(default=1000, ge=1, le=10000)
+    timeout: Seconds = 600
+
+    @model_validator(mode="after")
+    def unique_ids(self):
+        seen = set()
+
+        def check(steps):
+            for step in steps:
+                if step.id in seen:
+                    raise ValueError(f"Duplicate step id: {step.id}")
+                seen.add(step.id)
+                if isinstance(step, Loop):
+                    check(step.steps)
+                elif isinstance(step, Condition):
+                    check(step.then)
+                    check(step.otherwise)
+
+        check(self.steps)
+        return self
+
+
+Condition.model_rebuild()
+Loop.model_rebuild()
+Workflow.model_rebuild()

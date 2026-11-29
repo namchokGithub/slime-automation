@@ -1,0 +1,26 @@
+﻿# Workflow engine
+
+The engine is a Python API. The GUI does not yet create or start workflows. No game workflow is provided or verified. Do not use it for unattended game automation until real transitions and safety rules have been validated.
+
+`Workflow.model_validate_json()` validates JSON, and `Workflow.model_json_schema()` generates its schema; `workflow.schema.json` is the corresponding snapshot. Step IDs are unique within each workflow. Templates and workflows are referenced by IDs, which must be supplied in explicit mappings by the caller. Input actions require `expected_state` (a template ID); optional `expected_next` is checked after actual input. `tap_template` also requires a target template. A missing state, target, disconnection, timeout, recursion, or execution limit stops the run. Coordinate actions are bounds-checked by the ADB adapter.
+
+Supported actions: `tap`, `tap_template`, `swipe`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. Loops and nesting are bounded by `count` and the root workflow `max_steps` and `timeout`. Condition steps contain `then` and `otherwise` lists. `wait_for` supports bounded `retry_limit`; retries only repeat detection, never an input action. Optional ROI `[x, y, width, height]` is in screenshot pixels. A `stop` step raises `WorkflowStopped`.
+
+A small example (template IDs must be supplied by the caller):
+
+```json
+{
+  "id": "example",
+  "name": "Example",
+  "timeout": 60,
+  "max_steps": 10,
+  "steps": [
+    {"id": "wait_home", "action": "wait_for", "template": "home", "timeout": 10, "retry_limit": 1},
+    {"id": "tap_button", "action": "tap_template", "expected_state": "home", "template": "button", "expected_next": "menu", "timeout": 10}
+  ]
+}
+```
+
+For dry runs pass `dry_run=True` explicitly to `WorkflowRunner.run`. Detection and branching run normally, but tap and swipe are skipped; expected-next verification is also skipped because the input was not sent. Call `pause()`, `resume()`, or `stop()` from another thread. Pause revalidates image detections before input; an in-flight ADB command cannot be interrupted and must finish or time out first. The global timeout continues while paused. On failure the adapter attempts a screenshot, retained only in memory as `runner.last_diagnostic`; failures while capturing it do not replace the original error.
+
+The process-wide device guard prevents two engine workers in this application process from controlling the same serial concurrently. It does not coordinate with other applications or processes. Image matching cannot infer purchases or refill actions from arbitrary coordinates: callers must not enable live workflows that could perform them, and must review actual screen transitions before live operation. Phase 6 must implement and verify any additional restrictions and game-specific safety mechanisms before enabling real game workflows.
