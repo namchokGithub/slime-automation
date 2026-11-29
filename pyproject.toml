@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Local desktop automation for SLIME: ISEKAI Memories"
 readme = "README.md"
 requires-python = ">=3.15,<3.16"
-dependencies = ["PySide6-Essentials>=6.10,<7"]
+dependencies = [
+    "numpy>=2.5,<3",
+    "opencv-python-headless>=5,<6",
+    "PySide6-Essentials>=6.10,<7",
+]
 
 [project.scripts]
 slime-automation = "slime_automation.app:main"

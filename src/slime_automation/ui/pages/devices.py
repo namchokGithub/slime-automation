@@ -40,6 +40,7 @@ class AdbWorker(QThread):
 
 class DevicesPage(QWidget):
     idle = Signal()
+    screenshot_changed = Signal(bytes)
 
     def __init__(self, client_factory=AdbClient) -> None:
         super().__init__()
@@ -147,6 +148,7 @@ class DevicesPage(QWidget):
             self.status.setText("Waiting for the current ADB command to finish…")
 
     def clear_preview(self) -> None:
+        self.screenshot_changed.emit(b"")
         self.image = QPixmap()
         self.preview.clear()
         self.preview.setText("Screenshot preview")
@@ -246,6 +248,7 @@ class DevicesPage(QWidget):
                 self.status.setText("ADB returned an invalid screenshot.")
                 return
             self.image = image
+            self.screenshot_changed.emit(data)
             self._scale_preview()
             self.status.setText("Screenshot captured.")
 

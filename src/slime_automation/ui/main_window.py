@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from slime_automation.ui.pages.devices import DevicesPage
 from slime_automation.ui.pages.placeholder import make_page
+from slime_automation.ui.pages.vision import VisionPage
 
 PAGES = (
     (
@@ -85,13 +86,18 @@ class MainWindow(QMainWindow):
         self._close_pending = False
         self.devices_page = DevicesPage()
         self.devices_page.idle.connect(self._finish_close)
+        self.vision_page = VisionPage()
+        self.vision_page.idle.connect(self._finish_close)
+        self.devices_page.screenshot_changed.connect(self.vision_page.set_screenshot)
         for name, heading, description in PAGES:
             self.navigation.addItem(name)
-            self.pages.addWidget(
-                self.devices_page
-                if name == "Devices"
-                else make_page(name, heading, description)
-            )
+            if name == "Devices":
+                page = self.devices_page
+            elif name == "Templates":
+                page = self.vision_page
+            else:
+                page = make_page(name, heading, description)
+            self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
         layout.addWidget(sidebar)
@@ -101,13 +107,18 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(stylesheet.read_text(encoding="utf-8"))
 
     def closeEvent(self, event) -> None:
-        if self.devices_page.busy:
+        if self.devices_page.busy or self.vision_page.busy:
             self._close_pending = True
             self.devices_page.cancel()
+            self.vision_page.cancel()
             event.ignore()
             return
         super().closeEvent(event)
 
     def _finish_close(self) -> None:
-        if self._close_pending:
+        if (
+            self._close_pending
+            and not self.devices_page.busy
+            and not self.vision_page.busy
+        ):
             self.close()
