@@ -227,3 +227,6 @@ __marimo__/
 *.DS_Store
 # Local uv cache
 .uv-cache/
+
+# Local device settings
+.slime-automation/

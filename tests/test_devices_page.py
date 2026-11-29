@@ -91,3 +91,57 @@ def test_invalid_screenshot_reports_error():
     assert "invalid screenshot" in page.status.text()
     assert page.image.isNull()
     page.close()
+
+
+def test_device_settings_survive_reopening(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "settings.json"
+    first = DevicesPage(settings_path=path)
+    first.adb_path.setText(r"C:\Tools\adb.exe")
+    first.host.setText("127.0.0.1")
+    first.port.setValue(6610)
+    first.save_settings()
+    first.close()
+    second = DevicesPage(settings_path=path)
+    assert second.adb_path.text() == r"C:\Tools\adb.exe"
+    assert second.host.text() == "127.0.0.1"
+    assert second.port.value() == 6610
+    assert second.device_list.currentIndex() == -1
+    second.close()
+    app.processEvents()
+
+
+def test_bad_settings_are_safe(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "settings.json"
+    path.write_text('{"adb_path": 12, "host": [], "port": 90000}', encoding="utf-8")
+    page = DevicesPage(settings_path=path)
+    assert page.adb_path.text() == "adb"
+    assert page.host.text() == ""
+    assert page.port.value() == 5555
+    page.close()
+    app.processEvents()
+
+
+def test_settings_save_when_field_edit_finishes(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "settings.json"
+    page = DevicesPage(settings_path=path)
+    page.host.setText("example.local")
+    page.host.editingFinished.emit()
+    restored = DevicesPage(settings_path=path)
+    assert restored.host.text() == "example.local"
+    page.close()
+    restored.close()
+    app.processEvents()
+
+
+def test_settings_write_failure_is_visible(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    parent = tmp_path / "not_a_folder"
+    parent.write_text("file", encoding="utf-8")
+    page = DevicesPage(settings_path=parent / "settings.json")
+    page.save_settings()
+    assert "Could not save" in page.status.text()
+    page.close()
+    app.processEvents()

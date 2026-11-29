@@ -1,6 +1,8 @@
 """Device selection and asynchronous ADB operations."""
 
+import json
 from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QPixmap
@@ -42,10 +44,15 @@ class DevicesPage(QWidget):
     idle = Signal()
     screenshot_changed = Signal(bytes)
 
-    def __init__(self, client_factory=AdbClient) -> None:
+    def __init__(
+        self, client_factory=AdbClient, settings_path: Path | None = None
+    ) -> None:
         super().__init__()
         self.setWindowTitle("Devices")
         self.client_factory = client_factory
+        self.settings_path = (
+            settings_path or Path.cwd() / ".slime-automation" / "settings.json"
+        )
         self.worker = None
         self.image = QPixmap()
         outer = QVBoxLayout(self)
@@ -69,6 +76,7 @@ class DevicesPage(QWidget):
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(5555)
+        self._load_settings()
         self.device_list = QComboBox()
         self.device_list.currentIndexChanged.connect(self.clear_preview)
         form.addRow("ADB executable", self.adb_path)
@@ -103,7 +111,41 @@ class DevicesPage(QWidget):
         self.preview.setMinimumHeight(200)
         self.preview.setObjectName("panel")
         layout.addWidget(self.preview, 1)
+        self.adb_path.editingFinished.connect(self.save_settings)
+        self.host.editingFinished.connect(self.save_settings)
+        self.port.editingFinished.connect(self.save_settings)
         self._set_enabled(True)
+
+    def _load_settings(self) -> None:
+        try:
+            values = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return
+        if not isinstance(values, dict):
+            return
+        if isinstance(values.get("adb_path"), str):
+            self.adb_path.setText(values["adb_path"])
+        if isinstance(values.get("host"), str):
+            self.host.setText(values["host"])
+        port = values.get("port")
+        if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+            self.port.setValue(port)
+
+    def save_settings(self) -> None:
+        values = {
+            "adb_path": self.adb_path.text(),
+            "host": self.host.text(),
+            "port": self.port.value(),
+        }
+        try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_path.write_text(
+                json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except OSError:
+            self.status.setText(
+                "Could not save device settings. Check folder permissions."
+            )
 
     @property
     def busy(self) -> bool:
