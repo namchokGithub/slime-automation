@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slime_automation.ui.dialogs.diagnostic import DiagnosticViewer
+
 
 class LogEmitter(QObject):
     record = Signal(int, str)
@@ -39,6 +41,7 @@ class LogsPage(QWidget):
         super().__init__()
         self.setWindowTitle("Logs")
         self.records = deque(maxlen=1000)
+        self.diagnostic_record = None
         self.handler = QtLogHandler()
         self.handler.emitter.record.connect(self._append)
         logging.getLogger("slime_automation").addHandler(self.handler)
@@ -47,24 +50,32 @@ class LogsPage(QWidget):
         title = QLabel("Logs")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        layout.addWidget(
-            QLabel(
-                "Recent application activity. Logs remain in memory until cleared or closed."
-            )
+        intro = QLabel(
+            "Recent application activity. Logs remain in memory until cleared or closed."
         )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Minimum severity"))
+        row.addWidget(QLabel("Severity"))
         self.level = QComboBox()
         self.level.addItems(["ALL", "INFO", "WARNING", "ERROR"])
         self.level.currentTextChanged.connect(self._render)
         row.addWidget(self.level)
         clear = QPushButton("Clear")
         clear.clicked.connect(self.clear_logs)
-        export = QPushButton("Export visible logs")
+        export = QPushButton("Export visible")
+        export.setToolTip("Export the currently visible log entries.")
         export.clicked.connect(self.export_dialog)
         row.addWidget(clear)
         row.addWidget(export)
         layout.addLayout(row)
+        self.diagnostic_button = QPushButton("View latest diagnostic screenshot")
+        self.diagnostic_button.setEnabled(False)
+        self.diagnostic_button.clicked.connect(self.view_diagnostic)
+        layout.addWidget(self.diagnostic_button)
+        self.diagnostic_label = QLabel("No diagnostic screenshot for the current run.")
+        self.diagnostic_label.setWordWrap(True)
+        layout.addWidget(self.diagnostic_label)
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
         self.text.setAccessibleName("Application log")
@@ -94,6 +105,23 @@ class LogsPage(QWidget):
         self.records.clear()
         self._render()
         self.status.setText("Logs cleared.")
+
+    def set_diagnostic(self, record):
+        self.diagnostic_record = record
+        self.diagnostic_button.setEnabled(record is not None)
+        if record:
+            self.diagnostic_label.setText(
+                f"Diagnostic captured after failure · {record.width} × {record.height} pixels"
+                + (" · saved locally" if record.path else " · memory only")
+            )
+        else:
+            self.diagnostic_label.setText(
+                "No diagnostic screenshot for the current run."
+            )
+
+    def view_diagnostic(self):
+        if self.diagnostic_record:
+            DiagnosticViewer(self.diagnostic_record, self).exec()
 
     def export_to(self, path: Path):
         with path.open("x", encoding="utf-8") as handle:

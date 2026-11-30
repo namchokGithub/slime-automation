@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Protocol
 
 from slime_automation.engine.device_lock import DeviceLocks
@@ -30,6 +31,18 @@ class WorkflowStopped(WorkflowError):
     """The user requested cancellation."""
 
 
+@dataclass(frozen=True)
+class DetectionEvent:
+    step_id: str
+    action: str
+    template: str
+    status: str
+    threshold: float
+    count: int
+    center: tuple[int, int] | None = None
+    role: str = "template"
+
+
 class DeviceAdapter(Protocol):
     def detect(
         self,
@@ -53,6 +66,7 @@ class WorkflowRunner:
         *,
         poll_interval: float = 0.25,
         on_step: Callable[[str, str, int], None] | None = None,
+        on_detection: Callable[[DetectionEvent], None] | None = None,
     ) -> None:
         if not 0.01 <= poll_interval <= 10:
             raise ValueError("Poll interval must be between .01 and 10 seconds.")
@@ -60,6 +74,7 @@ class WorkflowRunner:
         self.workflows = dict(workflows or {})
         self.poll_interval = poll_interval
         self.on_step = on_step
+        self.on_detection = on_detection
         self.control = threading.Condition()
         self.paused = False
         self.pause_epoch = 0
@@ -199,11 +214,36 @@ class WorkflowRunner:
 
     def _wait_for(
         self, serial: str, template: str, threshold: float, deadline: float, roi=None
-    ) -> None:
+    ) -> tuple[int, int]:
         while True:
-            if self._detect(serial, template, threshold, deadline, roi) is not None:
-                return
+            match = self._detect(serial, template, threshold, deadline, roi)
+            if match is not None:
+                return match
             self._wait(self.poll_interval, serial, deadline)
+
+    def _report_detection(
+        self,
+        step,
+        template: str,
+        threshold: float,
+        status: str,
+        center=None,
+        *,
+        role: str = "template",
+    ) -> None:
+        if self.on_detection:
+            self.on_detection(
+                DetectionEvent(
+                    step.id,
+                    step.action,
+                    template,
+                    status,
+                    threshold,
+                    self.count,
+                    center,
+                    role,
+                )
+            )
 
     def _execute(
         self, steps, serial: str, dry_run: bool, deadline: float, limit: int
@@ -223,12 +263,15 @@ class WorkflowRunner:
                 for attempt in range(step.retry_limit + 1):
                     attempt_deadline = min(deadline, time.monotonic() + step.timeout)
                     try:
-                        self._wait_for(
+                        match = self._wait_for(
                             serial,
                             step.template,
                             step.threshold,
                             attempt_deadline,
                             step.roi,
+                        )
+                        self._report_detection(
+                            step, step.template, step.threshold, "found", match
                         )
                         break
                     except WorkflowStopped:
@@ -239,21 +282,35 @@ class WorkflowRunner:
                             or time.monotonic() >= deadline
                             or attempt == step.retry_limit
                         ):
+                            if time.monotonic() >= attempt_deadline:
+                                self._report_detection(
+                                    step, step.template, step.threshold, "not_confirmed"
+                                )
                             raise
             elif isinstance(step, Detect):
-                if (
-                    self._detect(
-                        serial, step.template, step.threshold, deadline, step.roi
-                    )
-                    is None
-                ):
+                match = self._detect(
+                    serial, step.template, step.threshold, deadline, step.roi
+                )
+                self._report_detection(
+                    step,
+                    step.template,
+                    step.threshold,
+                    "found" if match is not None else "not_found",
+                    match,
+                )
+                if match is None:
                     raise WorkflowError(f"Template not detected: {step.template}")
             elif isinstance(step, Condition):
-                found = (
-                    self._detect(
-                        serial, step.template, step.threshold, deadline, step.roi
-                    )
-                    is not None
+                match = self._detect(
+                    serial, step.template, step.threshold, deadline, step.roi
+                )
+                found = match is not None
+                self._report_detection(
+                    step,
+                    step.template,
+                    step.threshold,
+                    "found" if found else "not_found",
+                    match,
                 )
                 self._execute(
                     step.then if found else step.otherwise,
@@ -293,13 +350,37 @@ class WorkflowRunner:
                             continue
                         if self.stopped:
                             raise WorkflowStopped("Workflow stopped by user.")
+                        self._report_detection(
+                            step,
+                            step.expected_state,
+                            0.8,
+                            "found" if state is not None else "not_found",
+                            state,
+                            role="required screen",
+                        )
                         if state is None:
                             raise WorkflowError(
                                 f"Unexpected screen: {step.expected_state} not detected."
                             )
                         if isinstance(step, TapTemplate) and target is None:
+                            self._report_detection(
+                                step,
+                                step.template,
+                                step.threshold,
+                                "not_found",
+                                role="tap target",
+                            )
                             raise WorkflowError(
                                 f"Template not detected: {step.template}"
+                            )
+                        if isinstance(step, TapTemplate):
+                            self._report_detection(
+                                step,
+                                step.template,
+                                step.threshold,
+                                "found",
+                                target,
+                                role="tap target",
                             )
                         if not dry_run:
                             if isinstance(step, Tap):
@@ -317,9 +398,36 @@ class WorkflowRunner:
                                 )
                     break
                 if not dry_run and step.expected_next:
-                    self._wait_for(
-                        serial,
+                    next_deadline = min(deadline, time.monotonic() + step.timeout)
+                    try:
+                        match = self._wait_for(
+                            serial, step.expected_next, 0.8, next_deadline
+                        )
+                    except WorkflowStopped:
+                        raise
+                    except WorkflowError:
+                        if time.monotonic() >= next_deadline:
+                            self._report_detection(
+                                step,
+                                step.expected_next,
+                                0.8,
+                                "not_confirmed",
+                                role="expected next screen",
+                            )
+                        raise
+                    self._report_detection(
+                        step,
                         step.expected_next,
                         0.8,
-                        min(deadline, time.monotonic() + step.timeout),
+                        "found",
+                        match,
+                        role="expected next screen",
+                    )
+                elif dry_run and step.expected_next:
+                    self._report_detection(
+                        step,
+                        step.expected_next,
+                        0.8,
+                        "skipped",
+                        role="expected next screen",
                     )

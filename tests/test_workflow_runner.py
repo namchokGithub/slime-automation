@@ -361,3 +361,109 @@ def test_pause_before_run_remains_paused_until_resume():
     runner.resume()
     thread.join(2)
     assert device.actions == [("tap", "dev1", 1, 2)]
+
+
+def test_detection_events_report_found_missing_and_branch_without_input():
+    events = []
+    device = FakeDevice()
+    wf = make_workflow(
+        [
+            {"id": "exists", "action": "detect", "template": "home", "threshold": 0.9},
+            {
+                "id": "branch",
+                "action": "condition",
+                "template": "missing",
+                "threshold": 0.7,
+                "then": [],
+                "otherwise": [{"id": "last", "action": "detect", "template": "button"}],
+            },
+        ]
+    )
+    runner = WorkflowRunner(device, on_detection=events.append)
+    runner.run(wf, "dev1", dry_run=True)
+    assert [(e.step_id, e.template, e.status, e.threshold) for e in events] == [
+        ("exists", "home", "found", 0.9),
+        ("branch", "missing", "not_found", 0.7),
+        ("last", "button", "found", 0.8),
+    ]
+    assert events[0].center == (10, 20)
+    assert not device.actions
+
+
+def test_missing_detection_and_wait_timeout_are_reported_once():
+    device = FakeDevice()
+    events = []
+    wf = make_workflow(
+        [
+            {
+                "id": "find",
+                "action": "wait_for",
+                "template": "missing",
+                "timeout": 0.025,
+                "retry_limit": 1,
+            }
+        ]
+    )
+    runner = WorkflowRunner(device, poll_interval=0.01, on_detection=events.append)
+    with pytest.raises(WorkflowError, match="timed out"):
+        runner.run(wf, "dev1", dry_run=True)
+    assert len(events) == 1
+    assert events[0].status == "not_confirmed"
+    assert events[0].template == "missing"
+
+
+def test_dry_run_reports_expected_next_skipped():
+    device = FakeDevice()
+    events = []
+    wf = make_workflow(
+        [
+            {
+                "id": "tap",
+                "action": "tap_template",
+                "expected_state": "home",
+                "template": "button",
+                "expected_next": "next",
+            }
+        ]
+    )
+    WorkflowRunner(device, on_detection=events.append).run(wf, "dev1", dry_run=True)
+    assert [(e.template, e.status) for e in events] == [
+        ("home", "found"),
+        ("button", "found"),
+        ("next", "skipped"),
+    ]
+    assert not device.actions
+
+
+def test_wait_for_reports_found_center_once():
+    device = FakeDevice()
+    events = []
+    wf = make_workflow(
+        [{"id": "wait", "action": "wait_for", "template": "home", "timeout": 1.0}]
+    )
+    WorkflowRunner(device, on_detection=events.append).run(wf, "dev1", dry_run=True)
+    assert len(events) == 1
+    assert events[0].status == "found"
+    assert events[0].center == (10, 20)
+
+
+def test_detection_roles_distinguish_state_target_and_skipped_next():
+    device = FakeDevice()
+    events = []
+    wf = make_workflow(
+        [
+            {
+                "id": "tap",
+                "action": "tap_template",
+                "expected_state": "home",
+                "template": "button",
+                "expected_next": "next",
+            }
+        ]
+    )
+    WorkflowRunner(device, on_detection=events.append).run(wf, "dev1", dry_run=True)
+    assert [event.role for event in events] == [
+        "required screen",
+        "tap target",
+        "expected next screen",
+    ]

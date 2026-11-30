@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
         )
         self.teach_page.navigate.connect(self._navigate)
         self.logs_page = LogsPage()
+        self.dashboard_page.diagnostic_changed.connect(self.logs_page.set_diagnostic)
         self.vision_page.idle.connect(self._finish_close)
         self.devices_page.screenshot_changed.connect(self.vision_page.set_screenshot)
         for name, heading, description in PAGES:

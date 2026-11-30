@@ -2,6 +2,8 @@
 
 import logging
 import time
+from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,7 +12,9 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -26,6 +30,7 @@ from slime_automation.engine.runner import (
 )
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
+from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
 
 logger = logging.getLogger("slime_automation.dashboard")
 
@@ -33,16 +38,26 @@ logger = logging.getLogger("slime_automation.dashboard")
 class DryRunWorker(QThread):
     progress = Signal(str, str, int)
     outcome = Signal(str, str)
-    diagnostic = Signal(bytes)
+    diagnostic = Signal(bytes, str, str)
+    detection = Signal(object)
 
     def __init__(
         self, adapter, workflow, serial, children, parent=None, *, poll_interval=0.25
     ):
         super().__init__(parent)
         self.workflow, self.serial = workflow, serial
+        self.current_step_id = ""
         self.runner = WorkflowRunner(
-            adapter, children, on_step=self.progress.emit, poll_interval=poll_interval
+            adapter,
+            children,
+            on_step=self._step_started,
+            on_detection=self.detection.emit,
+            poll_interval=poll_interval,
         )
+
+    def _step_started(self, step_id, action, count):
+        self.current_step_id = step_id
+        self.progress.emit(step_id, action, count)
 
     def run(self):
         try:
@@ -51,7 +66,9 @@ class DryRunWorker(QThread):
             self.outcome.emit("stopped", "Dry run stopped.")
         except Exception as exc:  # noqa: BLE001 - report worker errors without crashing Qt
             if self.runner.last_diagnostic:
-                self.diagnostic.emit(self.runner.last_diagnostic)
+                self.diagnostic.emit(
+                    self.runner.last_diagnostic, self.current_step_id, str(exc)
+                )
             self.outcome.emit("failed", str(exc) or "Dry run failed.")
         else:
             self.outcome.emit("completed", "Dry run completed.")
@@ -90,6 +107,7 @@ class RetryCheckWorker(QThread):
 
 class DashboardPage(QWidget):
     idle = Signal()
+    diagnostic_changed = Signal(object)
 
     def __init__(
         self,
@@ -122,8 +140,16 @@ class DashboardPage(QWidget):
             diagnostics_directory or Path.cwd() / ".slime-automation" / "diagnostics"
         )
         self.worker = None
+        self.diagnostic_record = None
         self.started = 0.0
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        outer.addWidget(scroll)
+        content = QWidget()
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(32, 28, 32, 28)
         title = QLabel("Dashboard")
         title.setObjectName("pageTitle")
@@ -164,6 +190,24 @@ class DashboardPage(QWidget):
         self.step = QLabel("Current step: —")
         self.step.setWordWrap(True)
         layout.addWidget(self.step)
+        layout.addWidget(QLabel("Image checks for this run (last 300)"))
+        self.results = QPlainTextEdit()
+        self.results.setReadOnly(True)
+        self.results.setAccessibleName("Image detection results")
+        self.results.setPlaceholderText(
+            "Image check results appear here during a dry run."
+        )
+        self.results.setMinimumHeight(100)
+        self.results.setMaximumHeight(150)
+        self.results.document().setMaximumBlockCount(300)
+        layout.addWidget(self.results)
+        self.diagnostic_label = QLabel("No diagnostic screenshot for this run.")
+        self.diagnostic_label.setWordWrap(True)
+        layout.addWidget(self.diagnostic_label)
+        self.diagnostic_button = QPushButton("View diagnostic screenshot")
+        self.diagnostic_button.setEnabled(False)
+        self.diagnostic_button.clicked.connect(self.view_diagnostic)
+        layout.addWidget(self.diagnostic_button)
         self.duration = QLabel("Elapsed: 0.0 s")
         layout.addWidget(self.duration)
         layout.addStretch()
@@ -218,6 +262,7 @@ class DashboardPage(QWidget):
         if self.devices.busy:
             self.status.setText("Wait for the current device operation to finish.")
             return
+        self._reset_results()
         serial = self.devices.device_list.currentData()
         if not serial:
             self.status.setText("Select an online device on Devices first.")
@@ -250,6 +295,7 @@ class DashboardPage(QWidget):
         if self.devices.busy:
             self.status.setText("Wait for the current device operation to finish.")
             return
+        self._reset_results()
         serial = self.devices.device_list.currentData()
         selected = self.workflow_select.currentData()
         if not serial or not selected:
@@ -285,6 +331,7 @@ class DashboardPage(QWidget):
             adapter, root, serial, children, self, poll_interval=poll_interval
         )
         self.worker.progress.connect(self._progress)
+        self.worker.detection.connect(self._detection)
         self.worker.outcome.connect(self._outcome)
         self.worker.diagnostic.connect(self._save_diagnostic)
         self.worker.finished.connect(self._finished)
@@ -301,23 +348,84 @@ class DashboardPage(QWidget):
         self.step.setText(f"Current step: {step_id} · {action} · #{count}")
         logger.info("Dry run step %s (%s), count %s", step_id, action, count)
 
+    def _detection(self, event):
+        labels = {
+            "found": "Found",
+            "not_found": "Not found",
+            "not_confirmed": "Not confirmed before timeout",
+            "skipped": "Skipped (no input sent)",
+        }
+        detail = f"#{event.count} {event.step_id} · {event.role} · {event.template}: {labels[event.status]}"
+        if event.status != "skipped":
+            detail += f" · threshold {event.threshold:.2f}"
+        if event.center is not None:
+            detail += f" · center {event.center}"
+        self.results.appendPlainText(detail)
+        logger.info("Image check: %s", detail)
+
+    def _reset_results(self):
+        self.results.clear()
+        self.diagnostic_record = None
+        self.diagnostic_button.setEnabled(False)
+        self.diagnostic_label.setText("No diagnostic screenshot for this run.")
+        self.diagnostic_changed.emit(None)
+
     def _outcome(self, state, message):
         self.status.setText(message)
         if state == "failed":
-            logger.warning("Dry run failed: %s", message)
+            logger.warning("%s", message)
+            if (
+                isinstance(self.worker, DryRunWorker)
+                and self.diagnostic_record is None
+                and self.diagnostic_label.text()
+                == "No diagnostic screenshot for this run."
+            ):
+                self.diagnostic_label.setText(
+                    "No diagnostic screenshot was available for this failure."
+                )
         else:
             logger.info("%s", message)
 
-    def _save_diagnostic(self, data: bytes) -> None:
+    def _save_diagnostic(
+        self, data: bytes, step_id: str = "", reason: str = ""
+    ) -> None:
+        try:
+            record = DiagnosticRecord.from_png(
+                data, None, step_id=step_id, reason=reason
+            )
+        except ValueError:
+            self.diagnostic_label.setText("The diagnostic screenshot was invalid.")
+            logger.warning("Diagnostic screenshot was invalid.")
+            return
+        saved = None
+        created = False
         try:
             self.diagnostics_directory.mkdir(parents=True, exist_ok=True)
             path = self.diagnostics_directory / f"{uuid4().hex}.png"
             with path.open("xb") as handle:
+                created = True
                 handle.write(data)
+            saved = path
         except OSError:
+            if created:
+                with suppress(OSError):
+                    path.unlink(missing_ok=True)
             logger.warning("Could not save diagnostic screenshot.")
         else:
             logger.info("Diagnostic screenshot saved in local diagnostics folder.")
+        if saved is not None:
+            record = replace(record, path=saved)
+        self.diagnostic_record = record
+        self.diagnostic_label.setText(
+            f"Diagnostic captured after failure · {record.width} × {record.height} pixels"
+            + (" · saved locally" if saved else " · memory only")
+        )
+        self.diagnostic_button.setEnabled(True)
+        self.diagnostic_changed.emit(record)
+
+    def view_diagnostic(self):
+        if self.diagnostic_record:
+            DiagnosticViewer(self.diagnostic_record, self).exec()
 
     def _tick(self):
         self.duration.setText(f"Elapsed: {time.monotonic() - self.started:.1f} s")
