@@ -1,0 +1,278 @@
+"""Dashboard for explicitly started, input-free workflow dry runs."""
+
+import logging
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from slime_automation.adb.client import AdbClient
+from slime_automation.engine.adapter import AdbVisionDevice
+from slime_automation.engine.dryrun import DryRunError, prepare_dry_run
+from slime_automation.engine.runner import (
+    WorkflowRunner,
+    WorkflowStopped,
+)
+from slime_automation.storage.templates import TemplateStore
+from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
+
+logger = logging.getLogger("slime_automation.dashboard")
+
+
+class DryRunWorker(QThread):
+    progress = Signal(str, str, int)
+    outcome = Signal(str, str)
+    diagnostic = Signal(bytes)
+
+    def __init__(
+        self, adapter, workflow, serial, children, parent=None, *, poll_interval=0.25
+    ):
+        super().__init__(parent)
+        self.workflow, self.serial = workflow, serial
+        self.runner = WorkflowRunner(
+            adapter, children, on_step=self.progress.emit, poll_interval=poll_interval
+        )
+
+    def run(self):
+        try:
+            self.runner.run(self.workflow, self.serial, dry_run=True)
+        except WorkflowStopped:
+            self.outcome.emit("stopped", "Dry run stopped.")
+        except Exception as exc:  # noqa: BLE001 - report worker errors without crashing Qt
+            if self.runner.last_diagnostic:
+                self.diagnostic.emit(self.runner.last_diagnostic)
+            self.outcome.emit("failed", str(exc) or "Dry run failed.")
+        else:
+            self.outcome.emit("completed", "Dry run completed.")
+
+
+class DashboardPage(QWidget):
+    idle = Signal()
+
+    def __init__(
+        self,
+        devices,
+        workflows=None,
+        templates=None,
+        *,
+        adapter_factory=None,
+        preferences=None,
+        diagnostics_directory: Path | None = None,
+    ):
+        super().__init__()
+        self.setWindowTitle("Dashboard")
+        self.devices = devices
+        self.workflows = workflows or WorkflowStore(
+            Path.cwd() / ".slime-automation" / "workflows", Path.cwd() / "workflows"
+        )
+        self.templates = templates or TemplateStore(
+            Path.cwd() / ".slime-automation" / "templates"
+        )
+        self.adapter_factory = adapter_factory
+        self.preferences = preferences or (lambda: (0.25, True))
+        self.diagnostics_directory = (
+            diagnostics_directory or Path.cwd() / ".slime-automation" / "diagnostics"
+        )
+        self.worker = None
+        self.started = 0.0
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(32, 28, 32, 28)
+        title = QLabel("Dashboard")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        layout.addWidget(QLabel("Run a workflow without sending game input."))
+        self.device = QLabel("Select a device on the Devices page.")
+        self.device.setWordWrap(True)
+        layout.addWidget(self.device)
+        self.workflow_select = QComboBox()
+        self.workflow_select.setAccessibleName("Workflow to test")
+        layout.addWidget(self.workflow_select)
+        self.refresh_button = QPushButton("Refresh workflows")
+        self.refresh_button.clicked.connect(self.refresh)
+        layout.addWidget(self.refresh_button)
+        buttons = QHBoxLayout()
+        self.start_button = QPushButton("Start dry run")
+        self.pause_button = QPushButton("Pause")
+        self.resume_button = QPushButton("Resume")
+        self.stop_button = QPushButton("Stop")
+        for button in (
+            self.start_button,
+            self.pause_button,
+            self.resume_button,
+            self.stop_button,
+        ):
+            buttons.addWidget(button)
+        self.start_button.clicked.connect(self.start)
+        self.pause_button.clicked.connect(self.pause)
+        self.resume_button.clicked.connect(self.resume)
+        self.stop_button.clicked.connect(self.cancel)
+        layout.addLayout(buttons)
+        self.status = QLabel("Ready. Dry runs do not tap or swipe.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.step = QLabel("Current step: —")
+        self.step.setWordWrap(True)
+        layout.addWidget(self.step)
+        self.duration = QLabel("Elapsed: 0.0 s")
+        layout.addWidget(self.duration)
+        layout.addStretch()
+        self.timer = QTimer(self)
+        self.timer.setInterval(200)
+        self.timer.timeout.connect(self._tick)
+        self.refresh()
+        self._controls(False)
+
+    @property
+    def busy(self):
+        return self.worker is not None
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.busy:
+            self.refresh()
+        serial = self.devices.device_list.currentData()
+        self.device.setText(
+            f"Selected device: {serial}"
+            if serial
+            else "Select a device on the Devices page."
+        )
+
+    def refresh(self):
+        previous = self.workflow_select.currentData()
+        self.workflow_select.clear()
+        try:
+            self.entries = [entry for entry in self.workflows.list() if entry.workflow]
+            for entry in self.entries:
+                self.workflow_select.addItem(
+                    f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
+                )
+            index = self.workflow_select.findData(previous)
+            if index >= 0:
+                self.workflow_select.setCurrentIndex(index)
+        except OSError as exc:
+            self.status.setText(f"Cannot read workflows: {exc}")
+
+    def _controls(self, running, paused=False):
+        self.start_button.setEnabled(not running)
+        self.refresh_button.setEnabled(not running)
+        self.workflow_select.setEnabled(not running)
+        self.pause_button.setEnabled(running and not paused)
+        self.resume_button.setEnabled(running and paused)
+        self.stop_button.setEnabled(running)
+
+    def start(self):
+        if self.busy:
+            return
+        if self.devices.busy:
+            self.status.setText("Wait for the current device operation to finish.")
+            return
+        serial = self.devices.device_list.currentData()
+        selected = self.workflow_select.currentData()
+        if not serial or not selected:
+            self.status.setText(
+                "Select an online device on Devices and a workflow here."
+            )
+            return
+        try:
+            root = self.workflows.read(Path(selected))
+            entries = self.workflows.list()
+            flows = {}
+            for entry in entries:
+                if entry.workflow:
+                    if entry.workflow.id in flows:
+                        raise DryRunError(f"Duplicate workflow ID: {entry.workflow.id}")
+                    flows[entry.workflow.id] = entry.workflow
+            paths, children = prepare_dry_run(root, flows, self.templates.list())
+            poll_interval, multi_scale = self.preferences()
+            adapter = (
+                self.adapter_factory(self.devices.adb_path.text(), paths)
+                if self.adapter_factory
+                else AdbVisionDevice(
+                    AdbClient(self.devices.adb_path.text()),
+                    paths,
+                    multi_scale=multi_scale,
+                )
+            )
+        except (DryRunError, WorkflowStoreError, OSError, ValueError) as exc:
+            self.status.setText(str(exc))
+            logger.warning("Dry run preflight failed: %s", exc)
+            return
+        self.worker = DryRunWorker(
+            adapter, root, serial, children, self, poll_interval=poll_interval
+        )
+        self.worker.progress.connect(self._progress)
+        self.worker.outcome.connect(self._outcome)
+        self.worker.diagnostic.connect(self._save_diagnostic)
+        self.worker.finished.connect(self._finished)
+        self.devices.setEnabled(False)
+        self._controls(True)
+        self.started = time.monotonic()
+        self.step.setText("Current step: starting…")
+        self.status.setText("Dry run running. No game input is sent.")
+        logger.info("Dry run started for workflow %s", root.id)
+        self.timer.start()
+        self.worker.start()
+
+    def _progress(self, step_id, action, count):
+        self.step.setText(f"Current step: {step_id} · {action} · #{count}")
+        logger.info("Dry run step %s (%s), count %s", step_id, action, count)
+
+    def _outcome(self, state, message):
+        self.status.setText(message)
+        if state == "failed":
+            logger.warning("Dry run failed: %s", message)
+        else:
+            logger.info("%s", message)
+
+    def _save_diagnostic(self, data: bytes) -> None:
+        try:
+            self.diagnostics_directory.mkdir(parents=True, exist_ok=True)
+            path = self.diagnostics_directory / f"{uuid4().hex}.png"
+            with path.open("xb") as handle:
+                handle.write(data)
+        except OSError:
+            logger.warning("Could not save diagnostic screenshot.")
+        else:
+            logger.info("Diagnostic screenshot saved in local diagnostics folder.")
+
+    def _tick(self):
+        self.duration.setText(f"Elapsed: {time.monotonic() - self.started:.1f} s")
+
+    def _finished(self):
+        self._tick()
+        self.timer.stop()
+        worker, self.worker = self.worker, None
+        if worker:
+            worker.deleteLater()
+        self.devices.setEnabled(True)
+        self._controls(False)
+        self.idle.emit()
+
+    def pause(self):
+        if self.worker:
+            self.worker.runner.pause()
+            self.status.setText("Paused. The workflow timeout continues.")
+            self._controls(True, paused=True)
+
+    def resume(self):
+        if self.worker:
+            self.worker.runner.resume()
+            self.status.setText("Dry run running. No game input is sent.")
+            self._controls(True)
+
+    def cancel(self):
+        if self.worker:
+            self.worker.runner.stop()
+            self.status.setText("Stopping after the current operation…")
+            self._controls(True, paused=True)
+            self.resume_button.setEnabled(False)
+            self.stop_button.setEnabled(False)

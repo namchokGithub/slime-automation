@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QLocale, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -22,10 +23,12 @@ from PySide6.QtWidgets import (
 
 from slime_automation.storage.templates import TemplateError, TemplateStore
 from slime_automation.ui.dialogs.template_editor import TemplateEditor
+from slime_automation.ui.pages.settings import read_creation_defaults
 
 
 class TemplateLibrary(QWidget):
     use_template = Signal(object, float)
+    compare_templates = Signal(object)
     template_deleted = Signal(object)
 
     def __init__(self, store=None, parent=None) -> None:
@@ -48,6 +51,8 @@ class TemplateLibrary(QWidget):
         row.addWidget(self.import_button)
         layout.addLayout(row)
         self.items = QListWidget()
+        self.items.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.items.setToolTip("Hold Ctrl to select multiple templates for comparison.")
         self.items.setAccessibleName("Saved templates")
         self.items.setMaximumHeight(140)
         self.items.currentRowChanged.connect(self.show_selected)
@@ -61,15 +66,18 @@ class TemplateLibrary(QWidget):
         layout.addWidget(self.preview)
         actions = QHBoxLayout()
         self.use_button = QPushButton("Use for matching")
+        self.compare_button = QPushButton("Use selected to compare")
         self.edit_button = QPushButton("Edit details")
         self.crop_button = QPushButton("Recrop image")
         self.delete_button = QPushButton("Delete")
         self.use_button.clicked.connect(self.use_selected)
+        self.compare_button.clicked.connect(self.use_for_comparison)
         self.edit_button.clicked.connect(self.edit_selected)
         self.crop_button.clicked.connect(self.recrop_selected)
         self.delete_button.clicked.connect(self.delete_selected)
         for button in (
             self.use_button,
+            self.compare_button,
             self.edit_button,
             self.crop_button,
             self.delete_button,
@@ -106,6 +114,7 @@ class TemplateLibrary(QWidget):
         item = self.selected()
         for button in (
             self.use_button,
+            self.compare_button,
             self.edit_button,
             self.crop_button,
             self.delete_button,
@@ -135,6 +144,15 @@ class TemplateLibrary(QWidget):
             self.use_template.emit(item.path, item.threshold)
             self.message.setText("Template selected for matching below.")
 
+    def use_for_comparison(self):
+        rows = sorted(index.row() for index in self.items.selectedIndexes())
+        paths = [self.records[row].path for row in rows if 0 <= row < len(self.records)]
+        if paths:
+            self.compare_templates.emit(paths)
+            self.message.setText(
+                f"{len(paths)} template(s) selected for comparison below."
+            )
+
     def create_from_screenshot(self):
         image = QImage.fromData(self.screenshot, "PNG")
         if image.isNull():
@@ -155,6 +173,11 @@ class TemplateLibrary(QWidget):
 
     def _create(self, image: QImage):
         dialog = TemplateEditor(image, self)
+        dialog.threshold.setValue(
+            read_creation_defaults(
+                Path.cwd() / ".slime-automation" / "preferences.json"
+            )[0]
+        )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         data = QByteArray()

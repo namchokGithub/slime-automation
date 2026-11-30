@@ -58,3 +58,31 @@ def test_export_revalidates_file_and_refuses_overwrite(tmp_path):
     src.write_text("{}", encoding="utf-8")
     with pytest.raises(WorkflowStoreError):
         store.export_file(src, tmp_path / "other.json")
+
+
+def test_create_update_delete_and_reject_external_changes(tmp_path):
+    store = WorkflowStore(tmp_path / "saved", tmp_path / "builtin")
+    created = store.create(workflow("custom"))
+    original = created.path.read_bytes()
+    updated_data = workflow("custom")
+    updated_data["name"] = "Edited"
+    updated = store.update(created.path, updated_data, original)
+    assert updated.workflow.name == "Edited"
+    with pytest.raises(WorkflowStoreError, match="changed"):
+        store.update(created.path, workflow("custom"), original)
+    with pytest.raises(WorkflowStoreError, match="changed"):
+        store.delete(created.path, original)
+    store.delete(created.path, created.path.read_bytes())
+    assert not created.path.exists()
+
+
+def test_refuse_to_modify_builtin_or_duplicate_identifier(tmp_path):
+    builtin = tmp_path / "builtin"
+    builtin.mkdir()
+    example = builtin / "example.json"
+    example.write_text(json.dumps(workflow("example")), encoding="utf-8")
+    store = WorkflowStore(tmp_path / "saved", builtin)
+    with pytest.raises(WorkflowStoreError, match="already exists"):
+        store.create(workflow("example"))
+    with pytest.raises(WorkflowStoreError, match="imported"):
+        store.delete(example, example.read_bytes())

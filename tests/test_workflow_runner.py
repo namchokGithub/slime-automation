@@ -324,3 +324,40 @@ def test_failure_retains_diagnostic_if_adapter_offers_it():
     with pytest.raises(WorkflowError):
         runner.run(wf, "dev1", dry_run=True)
     assert runner.last_diagnostic == b"png bytes"
+
+
+def test_stop_before_run_is_not_lost():
+    runner = WorkflowRunner(FakeDevice())
+    runner.stop()
+    wf = make_workflow([{"id": "wait", "action": "wait", "seconds": 0.01}])
+    with pytest.raises(WorkflowStopped):
+        runner.run(wf, "dev1", dry_run=True)
+
+
+def test_step_progress_callback_receives_action_and_id():
+    progress = []
+    runner = WorkflowRunner(
+        FakeDevice(),
+        on_step=lambda step_id, action, count: progress.append(
+            (step_id, action, count)
+        ),
+    )
+    wf = make_workflow([{"id": "detect_home", "action": "detect", "template": "home"}])
+    runner.run(wf, "dev1", dry_run=True)
+    assert progress == [("detect_home", "detect", 1)]
+
+
+def test_pause_before_run_remains_paused_until_resume():
+    device = FakeDevice()
+    runner = WorkflowRunner(device, poll_interval=0.01)
+    runner.pause()
+    wf = make_workflow(
+        [{"id": "tap", "action": "tap", "expected_state": "home", "x": 1, "y": 2}]
+    )
+    thread = threading.Thread(target=lambda: runner.run(wf, "dev1", dry_run=False))
+    thread.start()
+    time.sleep(0.05)
+    assert not device.actions
+    runner.resume()
+    thread.join(2)
+    assert device.actions == [("tap", "dev1", 1, 2)]

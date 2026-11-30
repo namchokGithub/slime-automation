@@ -145,3 +145,24 @@ def test_settings_write_failure_is_visible(tmp_path):
     assert "Could not save" in page.status.text()
     page.close()
     app.processEvents()
+
+
+def test_save_device_screenshot_never_overwrites_existing(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    page = DevicesPage()
+    page.screenshot_data = b"example png"
+    destination = tmp_path / "capture.png"
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        lambda *args, **kwargs: (str(destination), "PNG"),
+    )
+    page.save_screenshot()
+    assert destination.read_bytes() == b"example png"
+    page.save_screenshot()
+    assert "already exists" in page.status.text().lower()
+    assert destination.read_bytes() == b"example png"
+    page.close()
+    app.processEvents()

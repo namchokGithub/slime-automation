@@ -8,6 +8,7 @@ from PySide6.QtCore import QLocale, Qt, QThread, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -55,6 +56,7 @@ class DevicesPage(QWidget):
         )
         self.worker = None
         self.image = QPixmap()
+        self.screenshot_data = b""
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -99,6 +101,9 @@ class DevicesPage(QWidget):
             buttons.addWidget(button)
             self.buttons.append(button)
         layout.addLayout(buttons)
+        self.save_button = QPushButton("Save screenshot PNG")
+        self.save_button.clicked.connect(self.save_screenshot)
+        layout.addWidget(self.save_button)
         self.status = QLabel(
             "Enter an ADB path or use adb from PATH, then discover devices."
         )
@@ -165,6 +170,7 @@ class DevicesPage(QWidget):
             selected = self.device_list.currentData() is not None
             for button in self.buttons[2:]:
                 button.setEnabled(selected)
+        self.save_button.setEnabled(enabled and bool(self.screenshot_data))
 
     def _start(self, operation: Callable, callback: Callable) -> None:
         if self.busy:
@@ -192,6 +198,7 @@ class DevicesPage(QWidget):
 
     def clear_preview(self) -> None:
         self.screenshot_changed.emit(b"")
+        self.screenshot_data = b""
         self.image = QPixmap()
         self.preview.clear()
         self.preview.setText("Screenshot preview")
@@ -291,11 +298,37 @@ class DevicesPage(QWidget):
                 self.status.setText("ADB returned an invalid screenshot.")
                 return
             self.image = image
+            self.screenshot_data = data
             self.screenshot_changed.emit(data)
             self._scale_preview()
             self.status.setText("Screenshot captured.")
 
         self._start(lambda worker: client.screenshot(serial), show)
+
+    def save_screenshot(self) -> None:
+        if not self.screenshot_data:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save screenshot",
+            "screenshot.png",
+            "PNG images (*.png)",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        if not path.suffix:
+            path = path.with_suffix(".png")
+        try:
+            with path.open("xb") as handle:
+                handle.write(self.screenshot_data)
+        except FileExistsError:
+            self.status.setText("File already exists. Choose a new filename.")
+        except OSError as exc:
+            self.status.setText(f"Could not save screenshot: {exc}")
+        else:
+            self.status.setText("Screenshot saved.")
 
     def _scale_preview(self) -> None:
         if not self.image.isNull():

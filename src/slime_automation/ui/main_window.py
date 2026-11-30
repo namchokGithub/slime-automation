@@ -12,8 +12,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slime_automation.ui.pages.dashboard import DashboardPage
 from slime_automation.ui.pages.devices import DevicesPage
+from slime_automation.ui.pages.logs import LogsPage
 from slime_automation.ui.pages.placeholder import make_page
+from slime_automation.ui.pages.settings import (
+    SettingsPage,
+    read_creation_defaults,
+    read_preferences,
+)
+from slime_automation.ui.pages.teach import TeachPage
 from slime_automation.ui.pages.vision import VisionPage
 from slime_automation.ui.pages.workflows import WorkflowsPage
 
@@ -80,23 +88,45 @@ class MainWindow(QMainWindow):
         self.navigation = QListWidget()
         self.navigation.setAccessibleName("Main navigation")
         side_layout.addWidget(self.navigation, 1)
-        note = QLabel("Desktop companion\nPhase 01 · Application shell")
+        note = QLabel("Desktop companion\nLocal · Dry-run mode")
         note.setObjectName("sidebarNote")
         side_layout.addWidget(note)
         self.pages = QStackedWidget()
         self._close_pending = False
         self.devices_page = DevicesPage()
         self.devices_page.idle.connect(self._finish_close)
+        self.settings_page = SettingsPage()
+        self.dashboard_page = DashboardPage(
+            self.devices_page,
+            preferences=lambda: read_preferences(self.settings_page.path),
+        )
+        self.dashboard_page.idle.connect(self._finish_close)
         self.vision_page = VisionPage()
         self.workflows_page = WorkflowsPage()
+        self.teach_page = TeachPage()
+        self.settings_page.changed.connect(
+            lambda _poll, _scale: self.teach_page.timeout.setValue(
+                read_creation_defaults(self.settings_page.path)[1]
+            )
+        )
+        self.teach_page.navigate.connect(self._navigate)
+        self.logs_page = LogsPage()
         self.vision_page.idle.connect(self._finish_close)
         self.devices_page.screenshot_changed.connect(self.vision_page.set_screenshot)
         for name, heading, description in PAGES:
             self.navigation.addItem(name)
-            if name == "Devices":
+            if name == "Dashboard":
+                page = self.dashboard_page
+            elif name == "Devices":
                 page = self.devices_page
             elif name == "Workflows":
                 page = self.workflows_page
+            elif name == "Logs":
+                page = self.logs_page
+            elif name == "Settings":
+                page = self.settings_page
+            elif name == "Teach Mode":
+                page = self.teach_page
             elif name == "Templates":
                 page = self.vision_page
             else:
@@ -110,13 +140,21 @@ class MainWindow(QMainWindow):
         stylesheet = Path(__file__).parent / "themes" / "dark.qss"
         self.setStyleSheet(stylesheet.read_text(encoding="utf-8"))
 
+    def _navigate(self, name: str) -> None:
+        for index in range(self.navigation.count()):
+            if self.navigation.item(index).text() == name:
+                self.navigation.setCurrentRow(index)
+                return
+
     def closeEvent(self, event) -> None:
-        if self.devices_page.busy or self.vision_page.busy:
+        if self.devices_page.busy or self.vision_page.busy or self.dashboard_page.busy:
             self._close_pending = True
             self.devices_page.cancel()
             self.vision_page.cancel()
+            self.dashboard_page.cancel()
             event.ignore()
             return
+        self.logs_page.dispose()
         super().closeEvent(event)
 
     def _finish_close(self) -> None:
@@ -124,5 +162,6 @@ class MainWindow(QMainWindow):
             self._close_pending
             and not self.devices_page.busy
             and not self.vision_page.busy
+            and not self.dashboard_page.busy
         ):
             self.close()

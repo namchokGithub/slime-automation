@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from slime_automation.ui.pages.devices import AdbWorker
 from slime_automation.ui.widgets.template_library import TemplateLibrary
 from slime_automation.vision.matching import (
+    MatchError,
     decode_png,
     find_templates,
     load_png,
@@ -37,6 +38,7 @@ class VisionPage(QWidget):
         self.screenshot = b""
         self.generation = 0
         self.paths = []
+        self.comparison_paths = []
         self.image = QPixmap()
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
@@ -47,6 +49,7 @@ class VisionPage(QWidget):
         layout = QVBoxLayout(content)
         self.library = TemplateLibrary()
         self.library.use_template.connect(self.use_saved_template)
+        self.library.compare_templates.connect(self.set_templates)
         self.library.template_deleted.connect(self.remove_deleted_template)
         layout.addWidget(self.library)
         title = QLabel("Template matching")
@@ -101,6 +104,18 @@ class VisionPage(QWidget):
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumHeight(200)
         layout.addWidget(self.preview, 1)
+        self.compare_choose = QPushButton("Select screenshots to compare")
+        self.compare_choose.clicked.connect(self.choose_comparison_screens)
+        layout.addWidget(self.compare_choose)
+        self.compare_run = QPushButton("Compare selected templates")
+        self.compare_run.clicked.connect(self.compare_screens)
+        layout.addWidget(self.compare_run)
+        self.comparison = QLabel(
+            "Select PNG screenshots to compare against the selected templates."
+        )
+        self.comparison.setTextFormat(Qt.TextFormat.PlainText)
+        self.comparison.setWordWrap(True)
+        layout.addWidget(self.comparison)
         self._enabled()
 
     @property
@@ -112,6 +127,10 @@ class VisionPage(QWidget):
         self.choose_button.setEnabled(not self.busy)
         self.threshold.setEnabled(not self.busy)
         self.multi_scale.setEnabled(not self.busy)
+        self.compare_choose.setEnabled(not self.busy)
+        self.compare_run.setEnabled(
+            not self.busy and bool(self.paths) and bool(self.comparison_paths)
+        )
         for field in self.roi_fields:
             field.setEnabled(not self.busy)
         self.run_button.setEnabled(
@@ -137,6 +156,90 @@ class VisionPage(QWidget):
         )
         if names:
             self.set_templates([Path(name) for name in names])
+
+    def choose_comparison_screens(self) -> None:
+        names, _ = QFileDialog.getOpenFileNames(
+            self, "Select screenshots", "", "PNG images (*.png)"
+        )
+        if names:
+            self.set_comparison_screens([Path(name) for name in names])
+
+    def set_comparison_screens(self, paths: list[Path]) -> None:
+        self.comparison_paths = paths
+        self.generation += 1
+        self.comparison.setText(
+            f"{len(paths)} screenshot(s) selected. Comparison can take several seconds per image and template."
+        )
+        self._enabled()
+
+    def compare_screens(self) -> None:
+        if self.busy or not self.paths or not self.comparison_paths:
+            return
+        templates, screenshots = tuple(self.paths), tuple(self.comparison_paths)
+        threshold, multi_scale, generation = (
+            self.threshold.value(),
+            self.multi_scale.isChecked(),
+            self.generation,
+        )
+
+        def operation(worker):
+            loaded = [(path, load_png(path)) for path in templates]
+            lines = []
+            for screen_path in screenshots:
+                if worker.isInterruptionRequested():
+                    return []
+                screen = load_png(screen_path)
+                hits = 0
+                lines.append(f"{screen_path.name}:")
+                for path, template in loaded:
+                    if worker.isInterruptionRequested():
+                        return []
+                    try:
+                        matches = find_templates(
+                            screen,
+                            {str(path): template},
+                            0,
+                            multi_scale=multi_scale,
+                            cancelled=worker.isInterruptionRequested,
+                        )
+                        score = matches[0].score if matches else None
+                        if score is not None and score >= threshold:
+                            hits += 1
+                        lines.append(
+                            f"  {path.name}: {score:.3f}"
+                            if score is not None
+                            else f"  {path.name}: below zero"
+                        )
+                    except MatchError as exc:
+                        lines.append(f"  {path.name}: {exc}")
+                lines.append(
+                    "Ambiguous: multiple templates meet threshold."
+                    if hits > 1
+                    else (
+                        "One template meets threshold."
+                        if hits == 1
+                        else "No template meets threshold."
+                    )
+                )
+            return lines
+
+        def show(lines):
+            if generation == self.generation:
+                self.comparison.setText("\n".join(lines))
+
+        self.worker = AdbWorker(operation, self)
+        self.worker.succeeded.connect(show)
+        self.worker.failed.connect(
+            lambda error: (
+                self.comparison.setText(error)
+                if generation == self.generation
+                else None
+            )
+        )
+        self.worker.finished.connect(self._finished)
+        self.comparison.setText("Comparing screenshots…")
+        self._enabled()
+        self.worker.start()
 
     def use_saved_template(self, path: Path, threshold: float) -> None:
         self.set_templates([path])

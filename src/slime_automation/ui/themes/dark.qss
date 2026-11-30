@@ -19,3 +19,14 @@ QWidget#workflowsPage QPushButton:focus { border: 2px solid #93e0c9; }
 QWidget#workflowsPage QPushButton:disabled { background: #1b2632; border-color: #2d3b49; color: #748797; }
 QWidget#workflowsPage QListWidget { margin-top: 0; }
 QWidget#workflowsPage QListWidget::item { padding: 9px 12px; }
+
+/* Shared controls for the desktop utility. */
+QPushButton { background: #243849; border: 1px solid #496172; border-radius: 5px; padding: 8px 12px; color: #e9eff7; }
+QPushButton:hover { background: #31505d; }
+QPushButton:pressed { background: #254350; }
+QPushButton:focus { border: 2px solid #93e0c9; }
+QPushButton:disabled { background: #1b2632; border-color: #2d3b49; color: #748797; }
+QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: #192533; border: 1px solid #3a5061; border-radius: 4px; padding: 5px; color: #e9eff7; }
+QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus { border: 2px solid #93e0c9; }
+QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color: #8193a2; border-color: #2d3b49; }
+QComboBox QAbstractItemView { background: #192533; color: #e9eff7; selection-background-color: #315b60; }

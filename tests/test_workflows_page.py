@@ -109,3 +109,29 @@ def test_validation_reloads_changed_file(tmp_path):
     assert not page.export_button.isEnabled()
     page.close()
     app.processEvents()
+
+
+def test_builtin_is_read_only_but_can_duplicate(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    folder = tmp_path / "builtin"
+    folder.mkdir()
+    (folder / "sample.json").write_text(
+        json.dumps(
+            {
+                "id": "sample",
+                "name": "Sample",
+                "steps": [{"id": "d", "action": "detect", "template": "home"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    page = WorkflowsPage(store=WorkflowStore(tmp_path / "saved", folder))
+    page.items.setCurrentRow(0)
+    assert not page.edit_button.isEnabled()
+    assert not page.delete_button.isEnabled()
+    page.duplicate_workflow()
+    assert page.items.count() == 2
+    assert page.selected().workflow.id == "sample_copy"
+    assert page.edit_button.isEnabled()
+    page.close()
+    app.processEvents()

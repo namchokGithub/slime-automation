@@ -30,3 +30,24 @@ def test_library_selects_saved_template(tmp_path):
     assert "Daily" in library.details.text()
     library.close()
     app.processEvents()
+
+
+def test_library_can_send_multiple_saved_templates_for_comparison(tmp_path):
+    from PySide6.QtCore import QItemSelectionModel
+
+    app = QApplication.instance() or QApplication([])
+    store = TemplateStore(tmp_path)
+    first = store.create(png(), "first", "", 0.8)
+    second = store.create(png(), "second", "", 0.8)
+    library = TemplateLibrary(store=store)
+    for i in range(2):
+        index = library.items.model().index(i, 0)
+        library.items.selectionModel().select(
+            index, QItemSelectionModel.SelectionFlag.Select
+        )
+    results = []
+    library.compare_templates.connect(results.append)
+    library.use_for_comparison()
+    assert set(results[0]) == {first.path, second.path}
+    library.close()
+    app.processEvents()

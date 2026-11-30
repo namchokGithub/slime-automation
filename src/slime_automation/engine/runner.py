@@ -3,7 +3,7 @@
 import logging
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from slime_automation.engine.device_lock import DeviceLocks
@@ -52,12 +52,14 @@ class WorkflowRunner:
         workflows: Mapping[str, Workflow] | None = None,
         *,
         poll_interval: float = 0.25,
+        on_step: Callable[[str, str, int], None] | None = None,
     ) -> None:
         if not 0.01 <= poll_interval <= 10:
             raise ValueError("Poll interval must be between .01 and 10 seconds.")
         self.device = device
         self.workflows = dict(workflows or {})
         self.poll_interval = poll_interval
+        self.on_step = on_step
         self.control = threading.Condition()
         self.paused = False
         self.pause_epoch = 0
@@ -136,7 +138,7 @@ class WorkflowRunner:
         with self.control:
             if self.running:
                 raise WorkflowError("This runner is already in use.")
-            self.running, self.stopped, self.paused = True, False, False
+            self.running = True
         try:
             try:
                 workflow = Workflow.model_validate(
@@ -177,6 +179,8 @@ class WorkflowRunner:
         finally:
             with self.control:
                 self.running = False
+                self.stopped = False
+                self.paused = False
 
     def _detect(
         self, serial: str, template: str, threshold: float, deadline: float, roi=None
@@ -209,6 +213,8 @@ class WorkflowRunner:
             self.count += 1
             if self.count > limit:
                 raise WorkflowError("Maximum step limit reached.")
+            if self.on_step:
+                self.on_step(step.id, step.action, self.count)
             if isinstance(step, Stop):
                 raise WorkflowStopped("Workflow stopped by stop step.")
             if isinstance(step, Wait):

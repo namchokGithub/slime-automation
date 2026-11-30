@@ -129,3 +129,32 @@ def test_library_screenshot_and_matching_integration(tmp_path):
     assert not page.library.create_button.isEnabled()
     page.close()
     app.processEvents()
+
+
+def test_compare_screens_warns_when_multiple_templates_match(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    rng = np.random.default_rng(55)
+    img = rng.integers(0, 256, (50, 60, 3), dtype=np.uint8)
+    _, image = cv2.imencode(".png", img)
+    _, part = cv2.imencode(".png", img[10:25, 15:30])
+    screen = tmp_path / "screen.png"
+    screen.write_bytes(image.tobytes())
+    first = tmp_path / "first.png"
+    first.write_bytes(part.tobytes())
+    second = tmp_path / "second.png"
+    second.write_bytes(part.tobytes())
+    page = VisionPage()
+    page.set_templates([first, second])
+    page.set_comparison_screens([screen])
+    page.multi_scale.setChecked(False)
+    page.compare_screens()
+    deadline = time.monotonic() + 5
+    while page.busy and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    app.processEvents()
+    assert "ambiguous" in page.comparison.text().lower()
+    assert (
+        "first.png" in page.comparison.text() and "second.png" in page.comparison.text()
+    )
+    page.close()
