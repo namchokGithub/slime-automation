@@ -19,17 +19,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
 from slime_automation.ui.dialogs.step_order import StepOrderDialog
 
 
 class WorkflowsPage(QWidget):
-    def __init__(self, store: WorkflowStore | None = None) -> None:
+    def __init__(
+        self, store: WorkflowStore | None = None, templates: TemplateStore | None = None
+    ) -> None:
         super().__init__()
         self.setWindowTitle("Workflows")
         self.setObjectName("workflowsPage")
         self.store = store or WorkflowStore(
             Path.cwd() / ".slime-automation" / "workflows", Path.cwd() / "workflows"
+        )
+        self.templates = templates or TemplateStore(
+            Path.cwd() / ".slime-automation" / "templates"
         )
         self.entries = []
         outer = QVBoxLayout(self)
@@ -94,7 +100,7 @@ class WorkflowsPage(QWidget):
         layout.addWidget(self.details)
         self.validate_button = QPushButton("Validate selected")
         self.validate_button.clicked.connect(self.validate_selected)
-        self.arrange_button = QPushButton("Arrange steps")
+        self.arrange_button = QPushButton("Edit / arrange steps")
         self.arrange_button.clicked.connect(self.arrange_workflow)
         controls = QHBoxLayout()
         controls.addWidget(self.validate_button)
@@ -322,17 +328,30 @@ class WorkflowsPage(QWidget):
             self.status.setText(str(exc))
             return
         data = workflow.model_dump(mode="json")
-        dialog = StepOrderDialog(data["steps"], self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        data["steps"] = dialog.steps()
         try:
-            self.store.update(entry.path, data, expected)
-        except WorkflowStoreError as exc:
-            self.status.setText(str(exc))
+            template_names = [item.name for item in self.templates.list()]
+            workflow_ids = [
+                item.workflow.id for item in self.store.list() if item.workflow
+            ]
+        except OSError as exc:
+            self.status.setText(f"Cannot read local references: {exc}")
             return
-        self.refresh(selected=entry.path)
-        self.status.setText("Step order saved.")
+
+        def save_steps(steps):
+            updated = dict(data)
+            updated["steps"] = steps
+            self.store.update(entry.path, updated, expected)
+
+        dialog = StepOrderDialog(
+            data["steps"],
+            self,
+            template_names=template_names,
+            workflow_ids=workflow_ids,
+            on_save=save_steps,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.refresh(selected=entry.path)
+            self.status.setText("Workflow steps saved.")
 
     def delete_workflow(self) -> None:
         entry = self.selected()

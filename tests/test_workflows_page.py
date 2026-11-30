@@ -135,3 +135,40 @@ def test_builtin_is_read_only_but_can_duplicate(tmp_path):
     assert page.edit_button.isEnabled()
     page.close()
     app.processEvents()
+
+
+def test_arrange_step_edits_are_validated_and_saved(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    import slime_automation.ui.pages.workflows as module
+
+    app = QApplication.instance() or QApplication([])
+    store = WorkflowStore(tmp_path / "saved", tmp_path / "empty")
+    item = store.create(
+        {
+            "id": "w",
+            "name": "Workflow",
+            "steps": [{"id": "wait", "action": "wait", "seconds": 1.0}],
+        }
+    )
+
+    class Arrange:
+        def __init__(self, steps, *args, **kwargs):
+            self.data = steps
+            self.on_save = kwargs["on_save"]
+
+        def exec(self):
+            self.on_save(self.steps())
+            return QDialog.DialogCode.Accepted
+
+        def steps(self):
+            return [{"id": "wait", "action": "wait", "seconds": 5.0}]
+
+    monkeypatch.setattr(module, "StepOrderDialog", Arrange)
+    page = WorkflowsPage(store=store)
+    page.items.setCurrentRow(0)
+    page.arrange_workflow()
+    assert store.read(item.path).steps[0].seconds == 5
+    assert "saved" in page.status.text().lower()
+    page.close()
+    app.processEvents()
