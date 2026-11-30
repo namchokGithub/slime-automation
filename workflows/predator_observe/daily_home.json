@@ -1,0 +1,14 @@
+{
+  "id": "observe_daily_home",
+  "name": "Observe Daily home",
+  "timeout": 60,
+  "max_steps": 1,
+  "steps": [
+    {
+      "id": "detect_daily",
+      "action": "detect",
+      "template": "daily",
+      "threshold": 0.75
+    }
+  ]
+}

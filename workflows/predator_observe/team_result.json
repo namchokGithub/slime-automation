@@ -1,0 +1,14 @@
+{
+  "id": "observe_team_result",
+  "name": "Observe Predator team result",
+  "timeout": 60,
+  "max_steps": 1,
+  "steps": [
+    {
+      "id": "detect_team_result",
+      "action": "detect",
+      "template": "team_result",
+      "threshold": 0.8
+    }
+  ]
+}

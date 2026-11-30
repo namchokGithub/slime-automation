@@ -1,0 +1,14 @@
+{
+  "id": "observe_quest_selection",
+  "name": "Observe Predator quest selection",
+  "timeout": 60,
+  "max_steps": 1,
+  "steps": [
+    {
+      "id": "detect_quest_selection",
+      "action": "detect",
+      "template": "quest_selection",
+      "threshold": 0.8
+    }
+  ]
+}

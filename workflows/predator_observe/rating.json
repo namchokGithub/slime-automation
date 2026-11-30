@@ -1,0 +1,14 @@
+{
+  "id": "observe_rating",
+  "name": "Observe Predator rating",
+  "timeout": 60,
+  "max_steps": 1,
+  "steps": [
+    {
+      "id": "detect_predator_rating",
+      "action": "detect",
+      "template": "predator_rating",
+      "threshold": 0.8
+    }
+  ]
+}

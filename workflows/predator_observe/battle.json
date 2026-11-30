@@ -1,0 +1,14 @@
+{
+  "id": "observe_battle",
+  "name": "Observe Predator battle",
+  "timeout": 60,
+  "max_steps": 1,
+  "steps": [
+    {
+      "id": "detect_in_battle",
+      "action": "detect",
+      "template": "in_battle",
+      "threshold": 0.8
+    }
+  ]
+}

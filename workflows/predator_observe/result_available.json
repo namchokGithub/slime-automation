@@ -1,0 +1,20 @@
+{
+  "id": "observe_result_available",
+  "name": "Observe Predator result available",
+  "timeout": 60,
+  "max_steps": 2,
+  "steps": [
+    {
+      "id": "detect_battle_result",
+      "action": "detect",
+      "template": "battle_result",
+      "threshold": 0.8
+    },
+    {
+      "id": "detect_retry_available",
+      "action": "detect",
+      "template": "retry_available",
+      "threshold": 0.8
+    }
+  ]
+}

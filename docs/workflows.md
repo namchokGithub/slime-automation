@@ -1,6 +1,6 @@
 ﻿# Workflow engine
 
-The engine is a Python API. The GUI does not yet create or start workflows. No game workflow is provided or verified. Do not use it for unattended game automation until real transitions and safety rules have been validated.
+The engine is a Python API. The GUI does not yet create or start workflows. Read-only Predator observation prototypes are provided in `workflows/predator_observe/`; no playable game workflow is provided or verified. See `docs/predator-observe.md`. Do not use it for unattended game automation until real transitions and safety rules have been validated.
 
 `Workflow.model_validate_json()` validates JSON, and `Workflow.model_json_schema()` generates its schema; `workflow.schema.json` is the corresponding snapshot. Step IDs are unique within each workflow. Templates and workflows are referenced by IDs, which must be supplied in explicit mappings by the caller. Input actions require `expected_state` (a template ID); optional `expected_next` is checked after actual input. `tap_template` also requires a target template. A missing state, target, disconnection, timeout, recursion, or execution limit stops the run. Coordinate actions are bounds-checked by the ADB adapter.
 

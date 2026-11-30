@@ -1,0 +1,20 @@
+{
+  "id": "observe_result_exhausted",
+  "name": "Observe Predator result exhausted",
+  "timeout": 60,
+  "max_steps": 2,
+  "steps": [
+    {
+      "id": "detect_battle_result",
+      "action": "detect",
+      "template": "battle_result",
+      "threshold": 0.8
+    },
+    {
+      "id": "detect_retry_exhausted",
+      "action": "detect",
+      "template": "retry_exhausted",
+      "threshold": 0.8
+    }
+  ]
+}

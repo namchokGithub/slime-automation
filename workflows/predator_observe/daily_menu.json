@@ -1,0 +1,14 @@
+{
+  "id": "observe_daily_menu",
+  "name": "Observe Predator daily menu",
+  "timeout": 60,
+  "max_steps": 1,
+  "steps": [
+    {
+      "id": "detect_daily_menu",
+      "action": "detect",
+      "template": "daily_menu",
+      "threshold": 0.8
+    }
+  ]
+}
