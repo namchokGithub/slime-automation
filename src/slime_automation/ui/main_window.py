@@ -23,6 +23,7 @@ from slime_automation.ui.pages.settings import (
     read_creation_defaults,
     read_preferences,
     read_retry_default,
+    read_theme,
 )
 from slime_automation.ui.pages.teach import TeachPage
 from slime_automation.ui.pages.vision import VisionPage
@@ -127,6 +128,9 @@ class MainWindow(QMainWindow):
         self.devices_page = DevicesPage()
         self.devices_page.idle.connect(self._finish_close)
         self.settings_page = SettingsPage()
+        self.settings_page.changed.connect(
+            lambda _poll, _scale: self.apply_theme(read_theme(self.settings_page.path))
+        )
         self.dashboard_page = DashboardPage(
             self.devices_page,
             preferences=lambda: read_preferences(self.settings_page.path),
@@ -174,7 +178,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(sidebar)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
-        stylesheet = Path(__file__).parent / "themes" / "dark.qss"
+        self.apply_theme(read_theme(self.settings_page.path))
+
+    def apply_theme(self, theme: str) -> None:
+        if theme not in ("dark", "light"):
+            theme = "dark"
+        stylesheet = Path(__file__).parent / "themes" / f"{theme}.qss"
         self.setStyleSheet(stylesheet.read_text(encoding="utf-8"))
 
     def _navigate(self, name: str) -> None:

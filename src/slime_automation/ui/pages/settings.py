@@ -9,6 +9,7 @@ from uuid import uuid4
 from PySide6.QtCore import QLocale, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
@@ -73,6 +74,15 @@ def read_retry_default(path: Path) -> int:
         return 0
 
 
+def read_theme(path: Path) -> str:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        theme = data.get("theme", "dark")
+        return theme if theme in ("dark", "light") else "dark"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return "dark"
+
+
 class SettingsPage(QWidget):
     changed = Signal(float, bool)
 
@@ -98,6 +108,10 @@ class SettingsPage(QWidget):
         layout.addWidget(description)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.theme = QComboBox()
+        self.theme.addItem("Dark", "dark")
+        self.theme.addItem("Light", "light")
+        self.theme.setCurrentIndex(self.theme.findData(read_theme(self.path)))
         self.poll = QDoubleSpinBox()
         self.poll.setLocale(QLocale.c())
         self.poll.setRange(0.01, 10)
@@ -124,6 +138,7 @@ class SettingsPage(QWidget):
         self.action_timeout.setValue(read_creation_defaults(self.path)[1])
         self.poll.setValue(read_preferences(self.path)[0])
         self.multiscale.setChecked(read_preferences(self.path)[1])
+        form.addRow("Theme", self.theme)
         form.addRow("Screenshot polling interval", self.poll)
         form.addRow("Image matching", self.multiscale)
         form.addRow("Default threshold for new templates", self.default_threshold)
@@ -160,6 +175,7 @@ class SettingsPage(QWidget):
             "default_threshold": self.default_threshold.value(),
             "action_timeout": self.action_timeout.value(),
             "default_retry_limit": self.default_retry.value(),
+            "theme": self.theme.currentData(),
         }
         temporary = self.path.with_name(f".{self.path.name}.{uuid4().hex}.tmp")
         try:
@@ -173,6 +189,6 @@ class SettingsPage(QWidget):
             with suppress(OSError):
                 temporary.unlink(missing_ok=True)
         self.status.setText(
-            "Settings saved. New dry runs and newly created items will use them."
+            "Settings saved. Theme applied; new dry runs and newly created items will use their defaults."
         )
         self.changed.emit(values["poll_interval"], values["multi_scale"])
