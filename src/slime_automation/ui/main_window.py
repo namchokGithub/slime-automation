@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from slime_automation.ui.pages.devices import DevicesPage
 from slime_automation.ui.pages.placeholder import make_page
 from slime_automation.ui.pages.vision import VisionPage
+from slime_automation.ui.pages.workflows import WorkflowsPage
 
 PAGES = (
     (
@@ -87,12 +88,15 @@ class MainWindow(QMainWindow):
         self.devices_page = DevicesPage()
         self.devices_page.idle.connect(self._finish_close)
         self.vision_page = VisionPage()
+        self.workflows_page = WorkflowsPage()
         self.vision_page.idle.connect(self._finish_close)
         self.devices_page.screenshot_changed.connect(self.vision_page.set_screenshot)
         for name, heading, description in PAGES:
             self.navigation.addItem(name)
             if name == "Devices":
                 page = self.devices_page
+            elif name == "Workflows":
+                page = self.workflows_page
             elif name == "Templates":
                 page = self.vision_page
             else:

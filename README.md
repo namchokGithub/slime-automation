@@ -29,7 +29,7 @@ To test matching, capture a screenshot on Devices, open Templates, select one or
 
 To create a saved template, capture a screenshot, open Templates and choose **Crop screenshot**. Drag a rectangle over the target or enter pixel coordinates; use the zoom buttons, scrollbars or middle-mouse drag to navigate. Enter a name, optional category and threshold, then save. **Import PNG** opens the same editor for a local image. Select a saved item to preview, edit details, recrop, delete, or choose **Use for matching**. Saved images and metadata are stored under `.slime-automation/templates/` in the working directory, which is excluded from Git. Run from the project root to reuse them.
 
-The workflow engine is available as a Python API for development and dry-run testing; no workflow editor or game workflow is included yet. See `docs/workflows.md` for its format and safety limitations.
+The Workflows page lists bundled examples and imported JSON, validates their structure, and imports or exports files. Imported files are stored in `.slime-automation/workflows/` under the working directory. Exports require a new filename and never overwrite an existing file. Validation does not check whether referenced templates or sub-workflows exist. Workflow execution through the GUI and a playable game workflow are not available yet. The workflow engine is available as a Python API for development and dry-run testing. See `docs/workflows.md` for its format and safety limitations.
 
 See `Overview.md` for requirements and `docs/architecture.md` for the current architecture.
 

@@ -9,3 +9,5 @@ Logging currently writes structured records to standard error. It does not persi
 Saved templates use UUID-named PNG images and JSON metadata in `.slime-automation/templates/` under the current working directory. The crop editor maps view selections to source image pixels; template metadata updates use atomic replacement. Template removal and image replacement require confirmation in the GUI.
 
 Phase 5 provides Pydantic workflow models and schema, a GUI-independent runner, an ADB/vision adapter, and an in-process device ownership guard. The GUI does not yet start workflows; real game workflows and game-specific safety checks remain future work. See `docs/workflows.md`.
+
+The Workflows page lists bundled JSON files and local imports under `.slime-automation/workflows/`, validates their Pydantic structure, and exports validated files without overwriting. Validation does not resolve template or sub-workflow references; no execution is exposed on this page.
