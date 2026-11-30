@@ -1,6 +1,7 @@
 """Validated form for editing a workflow step and nested branches."""
 
 from copy import deepcopy
+from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 from PySide6.QtCore import QLocale, Qt
@@ -23,6 +24,10 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.engine.models import WorkflowStep
+from slime_automation.ui.pages.settings import (
+    read_creation_defaults,
+    read_retry_default,
+)
 
 
 class StepFormError(ValueError):
@@ -98,7 +103,12 @@ class StepEditor(QDialog):
             "next_state", "Expected screen after input (optional)", self.next_state
         )
         self.threshold = self._decimal(0, 1, 0.8, source.get("threshold", 0.8))
-        self.timeout = self._decimal(0.000001, 3600, 30, source.get("timeout", 30))
+        preferences = Path.cwd() / ".slime-automation" / "preferences.json"
+        default_timeout = read_creation_defaults(preferences)[1] if step is None else 30
+        default_retry = read_retry_default(preferences) if step is None else 0
+        self.timeout = self._decimal(
+            0.000001, 3600, 30, source.get("timeout", default_timeout)
+        )
         self.seconds = self._decimal(0.000001, 3600, 1, source.get("seconds", 1))
         self.threshold.setSingleStep(0.05)
         self.timeout.setSingleStep(1)
@@ -106,7 +116,7 @@ class StepEditor(QDialog):
         self._row("threshold", "Matching threshold", self.threshold)
         self._row("timeout", "Timeout (seconds)", self.timeout)
         self._row("seconds", "Wait (seconds)", self.seconds)
-        self.retry = self._integer(0, 10, source.get("retry_limit", 0))
+        self.retry = self._integer(0, 10, source.get("retry_limit", default_retry))
         self.count = self._integer(1, 100, source.get("count", 1))
         self.duration = self._integer(1, 60000, source.get("duration_ms", 300))
         self._row("retry", "Detection retry limit", self.retry)

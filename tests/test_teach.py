@@ -30,6 +30,12 @@ def test_build_and_append_template_action():
     assert len(base().steps) == 1
 
 
+def test_taught_wait_for_uses_retry_limit():
+    step = build_step("wait_for", "wait_home", "home", 0.8, timeout=45, retry_limit=3)
+    assert step.timeout == 45
+    assert step.retry_limit == 3
+
+
 def test_reject_duplicate_and_missing_guard():
     with pytest.raises(ValueError):
         build_step("tap_template", "tap", "daily", 0.8)

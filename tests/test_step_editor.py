@@ -7,6 +7,30 @@ from PySide6.QtWidgets import QApplication
 from slime_automation.ui.dialogs.step_editor import StepEditor, StepFormError
 
 
+def test_new_step_defaults_do_not_change_existing_steps(tmp_path, monkeypatch):
+    import json
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.chdir(tmp_path)
+    prefs = tmp_path / ".slime-automation" / "preferences.json"
+    prefs.parent.mkdir()
+    prefs.write_text(
+        json.dumps({"action_timeout": 42, "default_retry_limit": 3}), encoding="utf-8"
+    )
+    new = StepEditor()
+    new.action.setCurrentText("wait_for")
+    new.id.setText("new")
+    new.template.setCurrentText("home")
+    assert new.build_step()["timeout"] == 42
+    assert new.build_step()["retry_limit"] == 3
+    existing = StepEditor({"id": "old", "action": "wait_for", "template": "home"})
+    assert existing.build_step()["timeout"] == 30
+    assert existing.build_step()["retry_limit"] == 0
+    new.close()
+    existing.close()
+    app.processEvents()
+
+
 def test_edit_wait_for_uses_form_and_preserves_roi():
     app = QApplication.instance() or QApplication([])
     step = {

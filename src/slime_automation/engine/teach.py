@@ -14,6 +14,7 @@ def build_step(
     expected_state: str = "",
     expected_next: str = "",
     timeout: float = 30,
+    retry_limit: int = 0,
 ):
     if action not in {"detect", "wait_for", "tap_template"}:
         raise ValueError("Choose a supported template action.")
@@ -32,6 +33,7 @@ def build_step(
         data["timeout"] = timeout
     elif action == "wait_for":
         data["timeout"] = timeout
+        data["retry_limit"] = retry_limit
     return TypeAdapter(WorkflowStep).validate_python(data)
 
 

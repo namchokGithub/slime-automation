@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +58,21 @@ def read_creation_defaults(path: Path) -> tuple[float, float]:
         return 0.8, 30.0
 
 
+def read_retry_default(path: Path) -> int:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        value = data.get("default_retry_limit", 0)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 10
+        ):
+            raise ValueError
+        return value
+    except OSError, ValueError, TypeError, AttributeError:
+        return 0
+
+
 class SettingsPage(QWidget):
     changed = Signal(float, bool)
 
@@ -63,13 +80,19 @@ class SettingsPage(QWidget):
         super().__init__()
         self.setWindowTitle("Settings")
         self.path = path or Path.cwd() / ".slime-automation" / "preferences.json"
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        content = QWidget()
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(32, 28, 32, 28)
         title = QLabel("Settings")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         description = QLabel(
-            "These settings apply to new dry runs. Device connection settings remain on the Devices page."
+            "Dry-run settings apply to new runs. Step defaults apply only when creating steps; existing workflows are unchanged."
         )
         description.setWordWrap(True)
         layout.addWidget(description)
@@ -90,6 +113,13 @@ class SettingsPage(QWidget):
         self.action_timeout.setLocale(QLocale.c())
         self.action_timeout.setRange(0.01, 3600)
         self.action_timeout.setSuffix(" s")
+        self.default_retry = QSpinBox()
+        self.default_retry.setLocale(QLocale.c())
+        self.default_retry.setRange(0, 10)
+        self.default_retry.setValue(read_retry_default(self.path))
+        self.default_retry.setToolTip(
+            "Additional attempts for new wait-for steps after the first attempt times out."
+        )
         self.default_threshold.setValue(read_creation_defaults(self.path)[0])
         self.action_timeout.setValue(read_creation_defaults(self.path)[1])
         self.poll.setValue(read_preferences(self.path)[0])
@@ -97,7 +127,13 @@ class SettingsPage(QWidget):
         form.addRow("Screenshot polling interval", self.poll)
         form.addRow("Image matching", self.multiscale)
         form.addRow("Default threshold for new templates", self.default_threshold)
-        form.addRow("Default timeout for new taught steps", self.action_timeout)
+        form.addRow("Default timeout for new steps", self.action_timeout)
+        form.addRow("Default retries for new wait-for steps", self.default_retry)
+        help_text = QLabel(
+            "Retries are additional wait-for attempts after a timeout; 0 means one attempt. Each attempt uses the step timeout, subject to the workflow timeout."
+        )
+        help_text.setWordWrap(True)
+        form.addRow("", help_text)
         layout.addLayout(form)
         button = QPushButton("Save settings")
         button.clicked.connect(self.save)
@@ -123,6 +159,7 @@ class SettingsPage(QWidget):
             "multi_scale": self.multiscale.isChecked(),
             "default_threshold": self.default_threshold.value(),
             "action_timeout": self.action_timeout.value(),
+            "default_retry_limit": self.default_retry.value(),
         }
         temporary = self.path.with_name(f".{self.path.name}.{uuid4().hex}.tmp")
         try:

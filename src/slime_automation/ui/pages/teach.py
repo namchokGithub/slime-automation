@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -19,7 +20,10 @@ from PySide6.QtWidgets import (
 from slime_automation.engine.teach import append_step, build_step
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
-from slime_automation.ui.pages.settings import read_creation_defaults
+from slime_automation.ui.pages.settings import (
+    read_creation_defaults,
+    read_retry_default,
+)
 
 
 class TeachPage(QWidget):
@@ -98,6 +102,12 @@ class TeachPage(QWidget):
             )[1]
         )
         self.timeout.setSuffix(" s")
+        self.retry = QSpinBox()
+        self.retry.setLocale(QLocale.c())
+        self.retry.setRange(0, 10)
+        self.retry.setValue(
+            read_retry_default(Path.cwd() / ".slime-automation" / "preferences.json")
+        )
         form.addRow("Editable workflow", self.workflow)
         form.addRow("Step ID", self.step_id)
         form.addRow("Action", self.action)
@@ -105,6 +115,7 @@ class TeachPage(QWidget):
         form.addRow("Required screen before tap", self.state)
         form.addRow("Expected screen after tap (optional)", self.next_state)
         form.addRow("Timeout", self.timeout)
+        form.addRow("Additional retries (wait-for)", self.retry)
         layout.addLayout(form)
         add = QPushButton("Add step to workflow")
         add.clicked.connect(self.add_step)
@@ -163,6 +174,7 @@ class TeachPage(QWidget):
         self.state.setEnabled(action == "tap_template")
         self.next_state.setEnabled(action == "tap_template")
         self.timeout.setEnabled(action in ("tap_template", "wait_for"))
+        self.retry.setEnabled(action == "wait_for")
 
     def add_step(self):
         selected = self.workflow.currentData()
@@ -190,6 +202,7 @@ class TeachPage(QWidget):
                 expected_state=self.state.currentData() or "",
                 expected_next=self.next_state.currentData() or "",
                 timeout=self.timeout.value(),
+                retry_limit=self.retry.value(),
             )
             changed = append_step(workflow, step)
             self.workflows.update(path, changed.model_dump(mode="json"), expected)

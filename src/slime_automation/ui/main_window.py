@@ -20,6 +20,7 @@ from slime_automation.ui.pages.settings import (
     SettingsPage,
     read_creation_defaults,
     read_preferences,
+    read_retry_default,
 )
 from slime_automation.ui.pages.teach import TeachPage
 from slime_automation.ui.pages.vision import VisionPage
@@ -107,6 +108,11 @@ class MainWindow(QMainWindow):
         self.settings_page.changed.connect(
             lambda _poll, _scale: self.teach_page.timeout.setValue(
                 read_creation_defaults(self.settings_page.path)[1]
+            )
+        )
+        self.settings_page.changed.connect(
+            lambda _poll, _scale: self.teach_page.retry.setValue(
+                read_retry_default(self.settings_page.path)
             )
         )
         self.teach_page.navigate.connect(self._navigate)

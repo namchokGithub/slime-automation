@@ -58,3 +58,22 @@ def test_saving_preferences_preserves_unrelated_settings(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8"))["custom_option"] == "keep"
     page.close()
     app.processEvents()
+
+
+def test_retry_default_persists_and_rejects_invalid_values(tmp_path):
+    import json
+
+    from slime_automation.ui.pages.settings import read_retry_default
+
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "prefs.json"
+    page = SettingsPage(path)
+    page.default_retry.setValue(3)
+    page.save()
+    assert read_retry_default(path) == 3
+    assert SettingsPage(path).default_retry.value() == 3
+    for invalid in (-1, 11, True, 1.5, "3"):
+        path.write_text(json.dumps({"default_retry_limit": invalid}), encoding="utf-8")
+        assert read_retry_default(path) == 0
+    page.close()
+    app.processEvents()
