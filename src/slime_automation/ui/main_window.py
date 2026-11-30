@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -65,10 +67,25 @@ PAGES = (
 )
 
 
+def branding_images() -> Path:
+    package_images = Path(__file__).resolve().parents[1] / "assets" / "images"
+    if package_images.is_dir():
+        return package_images
+    return Path(__file__).resolve().parents[2] / "assets" / "images"
+
+
+def application_icon() -> QIcon:
+    icon = QIcon()
+    for size in (16, 64, 128, 512):
+        icon.addFile(str(branding_images() / f"rimuru-{size}x{size}.png"))
+    return icon
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Slime Automation")
+        self.setWindowIcon(application_icon())
         self.resize(1000, 680)
         self.setMinimumSize(680, 440)
         root = QWidget()
@@ -80,6 +97,19 @@ class MainWindow(QMainWindow):
         sidebar.setFixedWidth(210)
         side_layout = QVBoxLayout(sidebar)
         side_layout.setContentsMargins(16, 28, 16, 20)
+        logo = QLabel()
+        logo.setObjectName("logo")
+        logo.setAccessibleName("Rimuru logo")
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo.setPixmap(
+            QPixmap(str(branding_images() / "rimuru-128x128.png")).scaled(
+                64,
+                64,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        side_layout.addWidget(logo)
         brand = QLabel("SLIME  /  AUTOMATION")
         brand.setObjectName("brand")
         side_layout.addWidget(brand)

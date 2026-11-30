@@ -1,5 +1,6 @@
 QWidget { background: #111722; color: #e9eff7; font-family: "Segoe UI"; font-size: 14px; }
 QWidget#sidebar { background: #192231; border-right: 1px solid #304052; }
+QLabel#logo { background: transparent; }
 QLabel#brand { color: #eaf7f5; font-size: 13px; font-weight: 700; }
 QLabel#subtitle, QLabel#sidebarNote { color: #a2b3c3; font-size: 11px; }
 QListWidget { background: transparent; border: none; outline: none; margin-top: 30px; }
