@@ -24,4 +24,8 @@ From the repository root, after capturing a template on the appropriate screen, 
 
 Replace `rating` with an observation from the table. The command returns JSON `status: detected` only if all required markers match. A missing/duplicate template, offline device, invalid workflow, unmatched marker or other error returns a nonzero exit code. The command always requests `dry_run=True`, and rejects workflow files containing actions other than `detect`. It can take several seconds per marker because multiscale matching is enabled. It does not save screenshots, and does not send game input.
 
+## Read-only Retry check on Dashboard
+
+Select an online device on Devices and choose **Check retry state (read-only)** on Dashboard. It requires uniquely named `battle_result`, `retry_available`, and `retry_exhausted` templates. All markers are checked against one captured screenshot at threshold `0.80`, using the Dashboard multiscale preference. The check reports available or exhausted only when the result-screen marker and exactly one retry-state marker match; it reports ambiguous if both match and unknown if neither matches or the result screen is not found. Missing, duplicate, unreadable, or invalid templates fail without sending input. The check cannot infer semantic correctness of templates, and is not connected to any action or live retry. Test both Retry states and unrelated screens before relying on this classification.
+
 Until samples are available and checked, these are proposed markers, not verified identifiers for actual game states. No purchase, refill, Retry, or other game action is automated by these prototypes. All real transitions and safety decisions remain future work.

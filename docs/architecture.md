@@ -13,3 +13,5 @@ Phase 5 provides Pydantic workflow models and schema, a GUI-independent runner, 
 The Workflows page lists bundled JSON files and local imports under `.slime-automation/workflows/`, validates their Pydantic structure, and exports validated files without overwriting. Validation does not resolve template or sub-workflow references; no execution is exposed on this page.
 
 Dashboard and Teach Mode use the same validated workflow models and local stores. Settings under `.slime-automation/preferences.json` affect new dry runs and creation defaults; device connection settings remain in `settings.json`. Image comparison reports multiple matches, while `retry_state` classifies ambiguous and unknown outcomes without performing actions. Neither is a verified real-game retry policy.
+
+The Dashboard read-only Retry check captures one explicitly selected device screenshot and requires a result-screen marker before comparing available and exhausted templates. Ambiguous or unknown states do not trigger input; the result is informational and remains uncalibrated against real Retry states.

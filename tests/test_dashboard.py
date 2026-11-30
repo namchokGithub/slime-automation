@@ -154,3 +154,25 @@ def test_dashboard_saves_diagnostic_screenshot_on_failure(tmp_path):
     assert "not detected" in page.status.text().lower()
     assert len(list((tmp_path / "diagnostics").glob("*.png"))) == 1
     page.close()
+
+
+def test_retry_check_reports_ambiguous_without_enabling_input(tmp_path):
+    from slime_automation.engine.retry_state import RetryState
+
+    app = QApplication.instance() or QApplication([])
+    page = DashboardPage(
+        DevicePage(),
+        WorkflowStore(tmp_path / "saved", tmp_path / "builtin"),
+        TemplateStore(tmp_path / "templates"),
+        retry_inspector=lambda *args: RetryState.AMBIGUOUS,
+    )
+    page.check_retry()
+    deadline = time.monotonic() + 3
+    while page.busy and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    app.processEvents()
+    assert not page.busy
+    assert "ambiguous" in page.status.text().lower()
+    assert "no action" in page.status.text().lower()
+    page.close()

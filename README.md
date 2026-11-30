@@ -35,6 +35,8 @@ The Workflows page can create, duplicate, edit JSON, arrange or remove top-level
 
 Logs shows up to 1,000 in-memory messages with severity filtering and export. When a dry run fails, the app attempts to save a diagnostic screenshot under `.slime-automation/diagnostics/`; remove these files manually when no longer needed. Settings controls polling interval and multiscale search for new dry runs, plus defaults for new templates and taught-step timeouts. Settings and local data are relative to the working directory. Devices can save captured PNGs for the Templates comparison tool. The comparison tool accepts multiple selected templates and PNG screenshots and warns if multiple templates meet the threshold for one screenshot.
 
+The Dashboard also offers **Check retry state (read-only)**. It requires one selected online device and saved templates named `battle_result`, `retry_available`, and `retry_exhausted`. It checks all markers against one screenshot using threshold `0.80` and the multiscale setting. It reports available, exhausted, ambiguous, or unknown, and sends no game input. These templates and thresholds must be calibrated against real screenshots before they are used in any automated retry decision.
+
 See `Overview.md` for requirements and `docs/architecture.md` for the current architecture.
 
 ---

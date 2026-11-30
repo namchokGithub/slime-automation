@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
 from slime_automation.adb.client import AdbClient
 from slime_automation.engine.adapter import AdbVisionDevice
 from slime_automation.engine.dryrun import DryRunError, prepare_dry_run
+from slime_automation.engine.retry_observe import inspect_retry
+from slime_automation.engine.retry_state import RetryState
 from slime_automation.engine.runner import (
     WorkflowRunner,
     WorkflowStopped,
@@ -55,6 +57,37 @@ class DryRunWorker(QThread):
             self.outcome.emit("completed", "Dry run completed.")
 
 
+class RetryCheckWorker(QThread):
+    outcome = Signal(str, str)
+
+    def __init__(self, operation, parent=None):
+        super().__init__(parent)
+        self.operation = operation
+
+    def run(self):
+        try:
+            if self.isInterruptionRequested():
+                self.outcome.emit("stopped", "Retry check stopped. No action sent.")
+                return
+            state = self.operation()
+            if self.isInterruptionRequested():
+                self.outcome.emit("stopped", "Retry check stopped. No action sent.")
+                return
+            labels = {
+                RetryState.AVAILABLE: "Retry appears available",
+                RetryState.EXHAUSTED: "Retry appears exhausted",
+                RetryState.AMBIGUOUS: "Ambiguous: both retry states match",
+                RetryState.UNKNOWN: "Unknown: result or retry state not detected",
+            }
+            self.outcome.emit(
+                "completed",
+                labels[state]
+                + ". No action sent; templates are not yet calibrated for live use.",
+            )
+        except Exception as exc:  # noqa: BLE001 - report worker errors without crashing Qt
+            self.outcome.emit("failed", f"Retry check failed: {exc}. No action sent.")
+
+
 class DashboardPage(QWidget):
     idle = Signal()
 
@@ -67,6 +100,7 @@ class DashboardPage(QWidget):
         adapter_factory=None,
         preferences=None,
         diagnostics_directory: Path | None = None,
+        retry_inspector=None,
     ):
         super().__init__()
         self.setWindowTitle("Dashboard")
@@ -79,6 +113,11 @@ class DashboardPage(QWidget):
         )
         self.adapter_factory = adapter_factory
         self.preferences = preferences or (lambda: (0.25, True))
+        self.retry_inspector = retry_inspector or (
+            lambda executable, serial, records, multi: inspect_retry(
+                AdbClient(executable), serial, records, multi_scale=multi
+            )
+        )
         self.diagnostics_directory = (
             diagnostics_directory or Path.cwd() / ".slime-automation" / "diagnostics"
         )
@@ -116,6 +155,9 @@ class DashboardPage(QWidget):
         self.resume_button.clicked.connect(self.resume)
         self.stop_button.clicked.connect(self.cancel)
         layout.addLayout(buttons)
+        self.retry_button = QPushButton("Check retry state (read-only)")
+        self.retry_button.clicked.connect(self.check_retry)
+        layout.addWidget(self.retry_button)
         self.status = QLabel("Ready. Dry runs do not tap or swipe.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -168,6 +210,39 @@ class DashboardPage(QWidget):
         self.pause_button.setEnabled(running and not paused)
         self.resume_button.setEnabled(running and paused)
         self.stop_button.setEnabled(running)
+        self.retry_button.setEnabled(not running)
+
+    def check_retry(self):
+        if self.busy:
+            return
+        if self.devices.busy:
+            self.status.setText("Wait for the current device operation to finish.")
+            return
+        serial = self.devices.device_list.currentData()
+        if not serial:
+            self.status.setText("Select an online device on Devices first.")
+            return
+        try:
+            records = self.templates.list()
+            _, multi_scale = self.preferences()
+        except (OSError, ValueError) as exc:
+            self.status.setText(str(exc))
+            return
+        executable = self.devices.adb_path.text()
+        self.worker = RetryCheckWorker(
+            lambda: self.retry_inspector(executable, serial, records, multi_scale), self
+        )
+        self.worker.outcome.connect(self._outcome)
+        self.worker.finished.connect(self._finished)
+        self.devices.setEnabled(False)
+        self._controls(True)
+        self.pause_button.setEnabled(False)
+        self.resume_button.setEnabled(False)
+        self.started = time.monotonic()
+        self.step.setText("Current step: checking retry state")
+        self.status.setText("Checking one screenshot; no game input is sent.")
+        self.timer.start()
+        self.worker.start()
 
     def start(self):
         if self.busy:
@@ -258,20 +333,23 @@ class DashboardPage(QWidget):
         self.idle.emit()
 
     def pause(self):
-        if self.worker:
+        if isinstance(self.worker, DryRunWorker):
             self.worker.runner.pause()
             self.status.setText("Paused. The workflow timeout continues.")
             self._controls(True, paused=True)
 
     def resume(self):
-        if self.worker:
+        if isinstance(self.worker, DryRunWorker):
             self.worker.runner.resume()
             self.status.setText("Dry run running. No game input is sent.")
             self._controls(True)
 
     def cancel(self):
         if self.worker:
-            self.worker.runner.stop()
+            if isinstance(self.worker, DryRunWorker):
+                self.worker.runner.stop()
+            else:
+                self.worker.requestInterruption()
             self.status.setText("Stopping after the current operation…")
             self._controls(True, paused=True)
             self.resume_button.setEnabled(False)
