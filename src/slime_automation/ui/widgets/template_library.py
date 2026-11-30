@@ -30,6 +30,7 @@ class TemplateLibrary(QWidget):
     use_template = Signal(object, float)
     compare_templates = Signal(object)
     template_deleted = Signal(object)
+    records_changed = Signal()
 
     def __init__(self, store=None, parent=None) -> None:
         super().__init__(parent)
@@ -105,6 +106,7 @@ class TemplateLibrary(QWidget):
                     self.items.setCurrentRow(index)
                     break
         self.show_selected()
+        self.records_changed.emit()
 
     def selected(self):
         row = self.items.currentRow()

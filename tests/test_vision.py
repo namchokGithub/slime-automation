@@ -89,3 +89,22 @@ def test_multiscale_search_is_cooperatively_cancelled():
         == []
     )
     assert len(checks) == 4
+
+
+def test_score_templates_preserves_negative_best_score():
+    from slime_automation.vision.matching import score_templates
+    template=np.array([[0,30,150],[50,240,80],[190,10,120]],dtype=np.uint8)
+    template=np.repeat(template[:,:,None],3,axis=2)
+    inverted=255-template
+    result=score_templates(inverted,{'pattern':template})[0]
+    assert result.name=='pattern'
+    assert result.score < -0.99
+    assert find_templates(inverted,{'pattern':template},threshold=0)==[]
+
+
+def test_score_templates_respects_cancellation_and_bad_region():
+    from slime_automation.vision.matching import score_templates
+    image, template=sample()
+    assert score_templates(image,{'one':template},cancelled=lambda: True)==[]
+    with pytest.raises(MatchError):
+        score_templates(image,{'one':template},roi=(0,0,0,4))

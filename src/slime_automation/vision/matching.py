@@ -53,6 +53,24 @@ def find_templates(
 ) -> list[Match]:
     if not 0 <= threshold <= 1:
         raise MatchError("Threshold must be between 0 and 1.")
+    return [
+        match
+        for match in score_templates(
+            screenshot, templates, roi, multi_scale=multi_scale, cancelled=cancelled
+        )
+        if match.score >= threshold
+    ]
+
+
+def score_templates(
+    screenshot: NDArray[np.uint8],
+    templates: Mapping[str, NDArray[np.uint8]],
+    roi: tuple[int, int, int, int] | None = None,
+    *,
+    multi_scale: bool = False,
+    cancelled: Callable[[], bool] | None = None,
+) -> list[Match]:
+    """Return each usable template's best score, including negative values."""
     if (
         screenshot.dtype != np.uint8
         or screenshot.ndim != 3
@@ -113,6 +131,6 @@ def find_templates(
             raise MatchError(
                 f"Template {name} cannot fit in the search region at the selected scales."
             )
-        if best is not None and best.score >= threshold:
+        if best is not None:
             results.append(best)
     return sorted(results, key=lambda result: result.score, reverse=True)

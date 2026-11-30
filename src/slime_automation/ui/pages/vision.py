@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.ui.pages.devices import AdbWorker
+from slime_automation.ui.widgets.retry_comparison import RetryComparison
 from slime_automation.ui.widgets.template_library import TemplateLibrary
 from slime_automation.vision.matching import (
     MatchError,
@@ -116,13 +117,17 @@ class VisionPage(QWidget):
         self.comparison.setTextFormat(Qt.TextFormat.PlainText)
         self.comparison.setWordWrap(True)
         layout.addWidget(self.comparison)
+        self.retry_comparison = RetryComparison(self.library)
+        self.retry_comparison.busy_changed.connect(self._retry_busy_changed)
+        layout.addWidget(self.retry_comparison)
         self._enabled()
 
     @property
     def busy(self) -> bool:
-        return self.worker is not None
+        return self.worker is not None or self.retry_comparison.busy
 
     def _enabled(self) -> None:
+        self.retry_comparison.setEnabled(self.worker is None)
         self.library.setEnabled(not self.busy)
         self.choose_button.setEnabled(not self.busy)
         self.threshold.setEnabled(not self.busy)
@@ -140,6 +145,7 @@ class VisionPage(QWidget):
     def set_screenshot(self, data: bytes) -> None:
         self.generation += 1
         self.screenshot = data
+        self.retry_comparison.set_screenshot(data)
         self.library.set_screenshot(data)
         self.source_label.setText(
             "Using latest device screenshot." if data else "No screenshot captured."
@@ -328,11 +334,18 @@ class VisionPage(QWidget):
         if worker:
             worker.deleteLater()
         self._enabled()
-        self.idle.emit()
+        if not self.busy:
+            self.idle.emit()
+
+    def _retry_busy_changed(self) -> None:
+        self._enabled()
+        if not self.busy:
+            self.idle.emit()
 
     def cancel(self) -> None:
         if self.worker:
             self.worker.requestInterruption()
+        self.retry_comparison.cancel()
 
     def _scale_preview(self) -> None:
         if not self.image.isNull():
