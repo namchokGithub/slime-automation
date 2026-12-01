@@ -24,6 +24,7 @@ from slime_automation.vision.retry_comparison import (
     evaluate_result,
     suggest_thresholds,
 )
+from slime_automation.vision.retry_count import read_retry_count
 
 
 class RetryComparison(QGroupBox):
@@ -39,7 +40,7 @@ class RetryComparison(QGroupBox):
         self.generation = 0
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Compare both templates on the same screenshots. This checks the template pair only, not the result-screen marker. Trial threshold is not saved and does not change the Dashboard's 0.80 threshold."
+            "Compare templates and experimentally read the count with Windows OCR. Verify the number in the screenshot. This does not check the result-screen marker or change the Dashboard's 0.80 threshold."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -77,9 +78,16 @@ class RetryComparison(QGroupBox):
         self.status = QLabel("Select both templates and at least one screenshot.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.table = QTableWidget(0, 5)
+        self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["Screenshot", "Expected", "Available score", "Exhausted score", "Result"]
+            [
+                "Screenshot",
+                "Expected",
+                "Available score",
+                "Exhausted score",
+                "Result",
+                "Count (OCR)",
+            ]
         )
         self.table.setMinimumHeight(180)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -202,27 +210,34 @@ class RetryComparison(QGroupBox):
                         multi_scale=multi_scale,
                         cancelled=worker.isInterruptionRequested,
                     )
+                    count, ocr_detail = read_retry_count(
+                        screen, a, cancelled=worker.isInterruptionRequested
+                    )
                     result.append(
                         (
                             name,
                             str(source) if isinstance(source, Path) else name,
                             scores,
                             "",
+                            count,
+                            ocr_detail,
                         )
                     )
                 except MatchError as exc:
-                    result.append((name, str(source), None, str(exc)))
+                    result.append((name, str(source), None, str(exc), None, str(exc)))
             return result
 
         def show(results):
             if generation != self.generation:
                 return
             self.rows = [
-                [name, source, scores, error, "unlabeled"]
-                for name, source, scores, error in results
+                [name, source, scores, error, "unlabeled", count, ocr_detail]
+                for name, source, scores, error, count, ocr_detail in results
             ]
             self.table.setRowCount(len(self.rows))
-            for index, (name, source, scores, error, _) in enumerate(self.rows):
+            for index, (name, source, scores, error, _, count, ocr_detail) in enumerate(
+                self.rows
+            ):
                 item = QTableWidgetItem(name)
                 item.setToolTip(source)
                 self.table.setItem(index, 0, item)
@@ -261,6 +276,11 @@ class RetryComparison(QGroupBox):
                     )
                     item.setToolTip(problem)
                     self.table.setItem(index, col, item)
+                item = QTableWidgetItem(
+                    str(count) if count is not None else "Unreadable"
+                )
+                item.setToolTip(ocr_detail)
+                self.table.setItem(index, 5, item)
             self.table.resizeColumnsToContents()
             self.status.setText(
                 "Comparison complete. Set expected states to check cross-matches."
@@ -285,7 +305,7 @@ class RetryComparison(QGroupBox):
 
     def update_results(self, *_):
         labeled = []
-        for index, (_, _, scores, error, expected) in enumerate(self.rows):
+        for index, (_, _, scores, error, expected, _, _) in enumerate(self.rows):
             decision = (
                 scores.decision(self.threshold.value()) if scores else "unavailable"
             )

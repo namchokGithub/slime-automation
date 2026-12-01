@@ -43,7 +43,8 @@ The Dashboard also offers **Check retry state (read-only)**. It requires one sel
 
 In Templates, **Compare retry states** compares two selected saved templates against the latest device screenshot and/or selected PNG screenshots. It displays both best scores and indicates when both match. Label examples as Available, Exhausted, or Other to check cross-matches and explore a threshold range; changing the trial threshold updates the results without matching again. The suggested range covers only the labeled examples and must be checked with additional images. This tool does not check `battle_result`, change saved thresholds, or apply its trial threshold to Dashboard. Dashboard remains fixed at `0.80`.
 
-The retry comparison searches 20%–200% when multiple sizes are enabled, which can help with smaller screenshot files. It compares image similarity and does not read the remaining-attempt count; a shared `Left: x` template can also match when no attempts remain.
+The retry comparison searches 20%–200% when multiple sizes are enabled, which can help with smaller screenshot files. The similarity scores do not read the remaining-attempt count; a shared `Left: x` template can also match when no attempts remain.
+The comparison also attempts to read the count with Windows OCR using the selected available template as the `Left: x` label anchor. The OCR result is experimental and must be checked against the screenshot; unreadable counts are shown as such. It requires Windows English OCR support. It does not change the Dashboard check or control the game.
 
 See `Overview.md` for requirements and `docs/architecture.md` for the current architecture.
 
