@@ -35,7 +35,11 @@ def compare_retry_image(
     for name, template in (("available", available), ("exhausted", exhausted)):
         try:
             matches = score_templates(
-                screen, {name: template}, multi_scale=multi_scale, cancelled=cancelled
+                screen,
+                {name: template},
+                multi_scale=multi_scale,
+                min_scale=0.2,
+                cancelled=cancelled,
             )
             values.append(
                 (matches[0].score, "", matches[0].scale)

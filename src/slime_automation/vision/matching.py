@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 
 import cv2
@@ -68,9 +69,14 @@ def score_templates(
     roi: tuple[int, int, int, int] | None = None,
     *,
     multi_scale: bool = False,
+    min_scale: float = 0.5,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[Match]:
     """Return each usable template's best score, including negative values."""
+    if not isfinite(min_scale) or not 0.02 <= min_scale <= 2:
+        raise MatchError("Minimum scale must be 2–200% in 2% steps.")
+    if abs(min_scale * 50 - round(min_scale * 50)) > 1e-9:
+        raise MatchError("Minimum scale must be 2–200% in 2% steps.")
     if (
         screenshot.dtype != np.uint8
         or screenshot.ndim != 3
@@ -98,7 +104,11 @@ def score_templates(
         if np.all(template == template[0, 0]):
             raise MatchError(f"Template {name} has no visual detail.")
         best = None
-        scales = (i / 100 for i in range(50, 201, 2)) if multi_scale else (1.0,)
+        scales = (
+            (i / 100 for i in range(round(min_scale * 100), 201, 2))
+            if multi_scale
+            else (1.0,)
+        )
         seen = set()
         for scale in scales:
             if cancelled and cancelled():

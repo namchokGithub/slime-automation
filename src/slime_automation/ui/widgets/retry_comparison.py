@@ -55,7 +55,7 @@ class RetryComparison(QGroupBox):
         self.threshold.setSingleStep(0.01)
         self.threshold.setValue(0.8)
         form.addRow("Trial threshold", self.threshold)
-        self.multiscale = QCheckBox("Search multiple sizes (50–200%)")
+        self.multiscale = QCheckBox("Search multiple sizes (20–200%)")
         self.multiscale.setChecked(True)
         form.addRow("", self.multiscale)
         self.latest = QCheckBox("Include latest device screenshot")
