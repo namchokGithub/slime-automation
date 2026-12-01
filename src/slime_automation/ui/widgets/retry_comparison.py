@@ -211,7 +211,7 @@ class RetryComparison(QGroupBox):
                         cancelled=worker.isInterruptionRequested,
                     )
                     count, ocr_detail = read_retry_count(
-                        screen, a, cancelled=worker.isInterruptionRequested
+                        screen, a, b, cancelled=worker.isInterruptionRequested
                     )
                     result.append(
                         (

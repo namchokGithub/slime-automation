@@ -13,7 +13,7 @@ import numpy as np
 from slime_automation.vision.matching import MatchError, score_templates
 
 
-def read_retry_count(screen, anchor, *, cancelled=None):
+def read_retry_count(screen, anchor, exhausted=None, *, cancelled=None):
     """Read Left: xN near its anchor, or return an explanation if uncertain."""
     if sys.platform != "win32":
         return None, "Windows OCR is unavailable on this platform."
@@ -71,6 +71,29 @@ def read_retry_count(screen, anchor, *, cancelled=None):
     if result.returncode != 0:
         return None, "Windows OCR unavailable; check the English language pack."
     text = result.stdout.decode("utf-8", errors="replace").strip()
+    if exhausted is not None and re.fullmatch(
+        r"\s*Left\s*:\s*[xX×]\s*[oO]\s*", text, re.IGNORECASE
+    ):
+        zero_matches = score_templates(
+            screen,
+            {"zero": exhausted},
+            multi_scale=True,
+            min_scale=0.2,
+            cancelled=cancelled,
+        )
+        if zero_matches:
+            zero = zero_matches[0]
+            zx, zy, _, _ = zero.bounds
+            if (
+                zero.score >= 0.95
+                and abs(zx - x) <= width // 3
+                and abs(zy - y) <= height // 2
+                and abs(zero.scale - matches[0].scale) <= 0.04
+            ):
+                return (
+                    0,
+                    "OCR read O; the zero template matched at the label. Verify the screenshot.",
+                )
     found = re.fullmatch(r"\s*Left\s*:\s*[xX×]\s*(\d{1,2})\s*", text, re.IGNORECASE)
     if not found or int(found.group(1)) > 20:
         return None, f"Unreadable count (OCR: {text[:80] or 'empty'})."
