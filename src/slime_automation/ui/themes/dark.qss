@@ -77,3 +77,12 @@ QScrollBar::handle:vertical { background: #6A6A6A; border-radius: 3px; min-heigh
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
 QScrollBar::handle:horizontal { background: #6A6A6A; border-radius: 3px; min-width: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; border: none; width: 0; height: 0; }
+
+/* Frameless window */
+QWidget#windowFrame, QWidget#contentArea { background: #202020; }
+QWidget#titleBar { background: #202020; }
+QToolButton#titleButton, QToolButton#closeButton { background: transparent; border: none; border-radius: 0; }
+QToolButton#titleButton:hover { background: #2D2D2D; }
+QToolButton#titleButton:pressed { background: #292929; }
+QToolButton#closeButton:hover { background: #C42B1C; }
+QToolButton#closeButton:pressed { background: #C83C30; }

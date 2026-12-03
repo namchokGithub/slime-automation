@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -30,6 +31,24 @@ from slime_automation.ui.pages.teach import TeachPage
 from slime_automation.ui.pages.vision import VisionPage
 from slime_automation.ui.pages.workflows import WorkflowsPage
 from slime_automation.ui.style import stylesheet
+from slime_automation.ui.widgets.title_bar import (
+    RESIZE_MARGIN,
+    TitleBar,
+    resize_edges,
+    round_windows_corners,
+)
+
+_E = Qt.Edge
+RESIZE_CURSORS = {
+    _E.LeftEdge: Qt.CursorShape.SizeHorCursor,
+    _E.RightEdge: Qt.CursorShape.SizeHorCursor,
+    _E.TopEdge: Qt.CursorShape.SizeVerCursor,
+    _E.BottomEdge: Qt.CursorShape.SizeVerCursor,
+    _E.LeftEdge | _E.TopEdge: Qt.CursorShape.SizeFDiagCursor,
+    _E.RightEdge | _E.BottomEdge: Qt.CursorShape.SizeFDiagCursor,
+    _E.RightEdge | _E.TopEdge: Qt.CursorShape.SizeBDiagCursor,
+    _E.LeftEdge | _E.BottomEdge: Qt.CursorShape.SizeBDiagCursor,
+}
 
 PAGES = (
     (
@@ -94,13 +113,18 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Slime Automation")
         self.setWindowIcon(application_icon())
-        self.resize(1180, 780)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowType.FramelessWindowHint)
+        self.resize(1180, 820)
         self.setMinimumSize(680, 440)
         root = QWidget()
+        root.setObjectName("windowFrame")
         layout = QHBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self.title_bar = TitleBar(self)
+        self._resize_cursor = False
         sidebar = QWidget()
+        self.sidebar = sidebar
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(210)
         side_layout = QVBoxLayout(sidebar)
@@ -194,15 +218,83 @@ class MainWindow(QMainWindow):
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
+        content = QWidget()
+        content.setObjectName("contentArea")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+        content_layout.addWidget(self.title_bar)
+        content_layout.addWidget(self.pages, 1)
         layout.addWidget(sidebar)
-        layout.addWidget(self.pages, 1)
+        layout.addWidget(content, 1)
         self.setCentralWidget(root)
+        QApplication.instance().installEventFilter(self)
         self.apply_theme(read_theme(self.settings_page.path))
 
     def apply_theme(self, theme: str) -> None:
         if theme not in ("dark", "light"):
             theme = "dark"
         self.setStyleSheet(stylesheet(theme))
+        self.title_bar.set_theme(theme)
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.WindowStateChange:
+            self.title_bar.update_state()
+        super().changeEvent(event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        round_windows_corners(int(self.winId()))
+
+    def _set_resize_cursor(self, edges) -> None:
+        shape = RESIZE_CURSORS.get(edges)
+        if shape is None:
+            if self._resize_cursor:
+                QApplication.restoreOverrideCursor()
+                self._resize_cursor = False
+        elif self._resize_cursor:
+            QApplication.changeOverrideCursor(shape)
+        else:
+            QApplication.setOverrideCursor(shape)
+            self._resize_cursor = True
+
+    def eventFilter(self, watched, event) -> bool:
+        """Resize from the window edges and move by dragging the empty sidebar.
+
+        Runs for every widget in this window, so the edges need no visible margin.
+        """
+        kind = event.type()
+        if kind not in (
+            QEvent.Type.MouseMove,
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonDblClick,
+        ):
+            return super().eventFilter(watched, event)
+        if not isinstance(watched, QWidget) or watched.window() is not self:
+            return super().eventFilter(watched, event)
+        handle = self.windowHandle()
+        edges = Qt.Edge(0)
+        if not (self.isMaximized() or self.isFullScreen()):
+            edges = resize_edges(
+                self.mapFromGlobal(event.globalPosition().toPoint()),
+                self.size(),
+                RESIZE_MARGIN,
+            )
+        if kind == QEvent.Type.MouseMove and event.buttons() == Qt.MouseButton.NoButton:
+            self._set_resize_cursor(edges)
+            return super().eventFilter(watched, event)
+        if event.button() != Qt.MouseButton.LeftButton or handle is None:
+            return super().eventFilter(watched, event)
+        if kind == QEvent.Type.MouseButtonPress and edges != Qt.Edge(0):
+            self._set_resize_cursor(Qt.Edge(0))
+            handle.startSystemResize(edges)
+            return True
+        if watched is self.sidebar:
+            if kind == QEvent.Type.MouseButtonDblClick:
+                self.title_bar.toggle_maximized()
+            elif handle.startSystemMove():
+                return True
+        return super().eventFilter(watched, event)
 
     def _navigate(self, name: str) -> None:
         for index in range(self.navigation.count()):

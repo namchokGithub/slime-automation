@@ -204,7 +204,7 @@ class FlowBuilderPage(QWidget):
         content.setMinimumSize(720, 600)
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setContentsMargins(24, 4, 24, 16)
         layout.setSpacing(10)
         title = QLabel("Flow Builder")
         title.setObjectName("pageTitle")
