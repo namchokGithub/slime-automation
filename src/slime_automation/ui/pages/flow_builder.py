@@ -73,6 +73,7 @@ from slime_automation.ui.pages.settings import (
     read_target_resolution,
     write_target_resolution,
 )
+from slime_automation.ui.widgets.notifications import notify
 from slime_automation.vision.matching import MatchError
 from slime_automation.vision.resize import (
     crop,
@@ -432,7 +433,7 @@ class FlowBuilderPage(QWidget):
         try:
             entries = [e for e in self.workflows.list() if e.workflow and not e.builtin]
         except OSError as exc:
-            self.status.setText(f"Cannot read workflows: {exc}")
+            notify(self, f"Cannot read workflows: {exc}", "error", status=self.status)
             return
         for entry in entries:
             self.flow_select.addItem(
@@ -481,7 +482,12 @@ class FlowBuilderPage(QWidget):
 
     def new_flow(self, flow_id: str, name: str) -> None:
         if not re.fullmatch(FLOW_ID_PATTERN, flow_id):
-            self.status.setText("Flow ID must be 1–64 letters, digits, '_' or '-'.")
+            notify(
+                self,
+                "Flow ID must be 1–64 letters, digits, '_' or '-'.",
+                "warning",
+                status=self.status,
+            )
             return
         try:
             taken = any(
@@ -489,10 +495,15 @@ class FlowBuilderPage(QWidget):
                 for e in self.workflows.list()
             )
         except OSError as exc:
-            self.status.setText(f"Cannot read workflows: {exc}")
+            notify(self, f"Cannot read workflows: {exc}", "error", status=self.status)
             return
         if taken:
-            self.status.setText(f"A workflow with ID '{flow_id}' already exists.")
+            notify(
+                self,
+                f"A workflow with ID '{flow_id}' already exists.",
+                "warning",
+                status=self.status,
+            )
             return
         if not self._may_discard():
             return
@@ -504,14 +515,19 @@ class FlowBuilderPage(QWidget):
         self.flow_timeout.setValue(self.draft.timeout)
         self.flow_select.setCurrentIndex(0)
         self._render_steps()
-        self.status.setText(f"New flow '{flow_id}'. Add steps, then Save.")
+        notify(
+            self,
+            f"New flow '{flow_id}'. Add steps, then Save.",
+            "success",
+            status=self.status,
+        )
 
     def open_flow(self, path: Path) -> None:
         try:
             expected = path.read_bytes()
             workflow = self.workflows.read(path)
         except (OSError, WorkflowStoreError) as exc:
-            self.status.setText(f"Cannot open flow: {exc}")
+            notify(self, f"Cannot open flow: {exc}", "error", status=self.status)
             return
         if not self._may_discard():
             return
@@ -526,13 +542,16 @@ class FlowBuilderPage(QWidget):
             self.flow_select.setCurrentIndex(index)
         self._render_steps()
         locked = sum(isinstance(i, LockedStep) for i in self.draft.items)
-        self.status.setText(
+        notify(
+            self,
             f"Opened '{workflow.id}'."
             + (
                 f" {locked} step(s) not made here are kept as they are."
                 if locked
                 else ""
-            )
+            ),
+            "success",
+            status=self.status,
         )
 
     def _timeout_changed(self, value: float) -> None:
@@ -542,10 +561,15 @@ class FlowBuilderPage(QWidget):
 
     def save(self) -> bool:
         if self.draft is None:
-            self.status.setText("Create or open a flow first.")
+            notify(self, "Create or open a flow first.", "warning", status=self.status)
             return False
         if not self.draft.items:
-            self.status.setText("Add at least one step before saving.")
+            notify(
+                self,
+                "Add at least one step before saving.",
+                "warning",
+                status=self.status,
+            )
             return False
         try:
             entry = save_flow(
@@ -558,13 +582,13 @@ class FlowBuilderPage(QWidget):
             )
         except FlowPartialSave as exc:
             self._saved(exc.entry)
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return False
         except FlowSaveError as exc:
-            self.status.setText(f"Not saved: {exc}")
+            notify(self, f"Not saved: {exc}", "error", status=self.status)
             return False
         self._saved(entry)
-        self.status.setText(f"Saved '{self.draft.flow_id}'.")
+        notify(self, f"Saved '{self.draft.flow_id}'.", "success", status=self.status)
         logger.info("Flow %s saved from Flow Builder.", self.draft.flow_id)
         return True
 
@@ -599,7 +623,7 @@ class FlowBuilderPage(QWidget):
         try:
             data = Path(name).read_bytes()
         except OSError as exc:
-            self.status.setText(f"Cannot read image: {exc}")
+            notify(self, f"Cannot read image: {exc}", "error", status=self.status)
             return
         self.load_image_bytes(data)
 
@@ -614,14 +638,17 @@ class FlowBuilderPage(QWidget):
     def load_image_bytes(self, data: bytes) -> None:
         target = self.target_resolution()
         if target is None:
-            self.status.setText(
-                "Enter the device resolution (or press Use device size) before opening an image."
+            notify(
+                self,
+                "Enter the device resolution (or press Use device size) before opening an image.",
+                "warning",
+                status=self.status,
             )
             return
         try:
             image = decode_image(data)
         except MatchError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         size = (image.shape[1], image.shape[0])
         mode = normalization_mode(size, target)
@@ -634,7 +661,12 @@ class FlowBuilderPage(QWidget):
         elif mode == "crop":
             area = self.ask_game_area(image, target)
             if area is None:
-                self.status.setText("Image not loaded: no game area selected.")
+                notify(
+                    self,
+                    "Image not loaded: no game area selected.",
+                    "warning",
+                    status=self.status,
+                )
                 return
             image = resize_to(crop(image, area), target)
             notes.append(f"Game area cropped and scaled to {target[0]} × {target[1]}.")
@@ -645,20 +677,26 @@ class FlowBuilderPage(QWidget):
         except OSError:
             logger.warning("Could not remember the target resolution.")
         self._show_image(image)
-        self.status.setText(
-            " ".join(notes) or "Image loaded. Drag a box around the tap area."
+        notify(
+            self,
+            " ".join(notes) or "Image loaded. Drag a box around the tap area.",
+            "success",
+            status=self.status,
         )
 
     def load_capture(self, data: bytes) -> None:
         try:
             image = decode_image(data)
         except MatchError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         self.set_target_resolution((image.shape[1], image.shape[0]))
         self._show_image(image)
-        self.status.setText(
-            "Captured the device screen. Drag a box around the tap area."
+        notify(
+            self,
+            "Captured the device screen. Drag a box around the tap area.",
+            "success",
+            status=self.status,
         )
 
     def _show_image(self, image: NDArray[np.uint8]) -> None:
@@ -685,17 +723,29 @@ class FlowBuilderPage(QWidget):
     def _adb_call(self, operation, on_success) -> None:
         serial = self._device_serial()
         if not serial:
-            self.status.setText("Select an online device on Devices first.")
+            notify(
+                self,
+                "Select an online device on Devices first.",
+                "warning",
+                status=self.status,
+            )
             return
         if self.busy or getattr(self.devices, "busy", False):
-            self.status.setText("Wait for the current device operation to finish.")
+            notify(
+                self,
+                "Wait for the current device operation to finish.",
+                "warning",
+                status=self.status,
+            )
             return
         executable = self.devices.adb_path.text()
         worker = AdbWorker(
             lambda _worker: operation(AdbClient(executable), serial), self
         )
         worker.succeeded.connect(on_success)
-        worker.failed.connect(lambda message: self.status.setText(message))
+        worker.failed.connect(
+            lambda message: notify(self, message, "error", status=self.status)
+        )
         worker.finished.connect(self._adb_finished)
         self.adb_worker = worker
         self.status.setText("Talking to the device…")
@@ -712,7 +762,12 @@ class FlowBuilderPage(QWidget):
     def _fetch_device_size(self) -> None:
         def done(size):
             self.set_target_resolution(size)
-            self.status.setText(f"Device size: {size[0]} × {size[1]}.")
+            notify(
+                self,
+                f"Device size: {size[0]} × {size[1]}.",
+                "success",
+                status=self.status,
+            )
 
         self._adb_call(lambda adb, serial: adb.resolution(serial), done)
 
@@ -773,23 +828,31 @@ class FlowBuilderPage(QWidget):
             number = next_number(self.draft) if self.draft else 0
             step, images = self._build_step(number)
         except ValueError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "warning", status=self.status)
             return
         self.draft.items.append(step)
         self.pending_images.update(images)
         self.dirty = True
         self._render_steps(len(self.draft.items) - 1)
-        self.status.setText(f"Step {number:02d} added. Save to keep it.")
+        notify(
+            self,
+            f"Step {number:02d} added. Save to keep it.",
+            "success",
+            status=self.status,
+        )
 
     def update_step(self) -> None:
         index = self._selected()
         if self.draft is None or not 0 <= index < len(self.draft.items):
-            self.status.setText("Select a step to update.")
+            notify(self, "Select a step to update.", "warning", status=self.status)
             return
         current = self.draft.items[index]
         if not isinstance(current, VisualStep) or current.kind == "wait":
-            self.status.setText(
-                "Only tap steps made here can be updated from an image."
+            notify(
+                self,
+                "Only tap steps made here can be updated from an image.",
+                "warning",
+                status=self.status,
             )
             return
         if not self.boxes:
@@ -797,14 +860,17 @@ class FlowBuilderPage(QWidget):
             current.threshold = round(self.threshold.value(), 2)
             self.dirty = True
             self._render_steps(index)
-            self.status.setText(
-                f"Step {current.number:02d} settings updated; images kept. Save to keep it."
+            notify(
+                self,
+                f"Step {current.number:02d} settings updated; images kept. Save to keep it.",
+                "success",
+                status=self.status,
             )
             return
         try:
             step, images = self._build_step(current.number)
         except ValueError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "warning", status=self.status)
             return
         prefix = f"{self.draft.flow_id}__s{current.number:02d}_"
         self.pending_images = {
@@ -814,7 +880,12 @@ class FlowBuilderPage(QWidget):
         self.draft.items[index] = step
         self.dirty = True
         self._render_steps(index)
-        self.status.setText(f"Step {current.number:02d} updated. Save to keep it.")
+        notify(
+            self,
+            f"Step {current.number:02d} updated. Save to keep it.",
+            "success",
+            status=self.status,
+        )
 
     def _step_selected(self, index: int) -> None:
         if self.draft is None or not 0 <= index < len(self.draft.items):
@@ -835,12 +906,12 @@ class FlowBuilderPage(QWidget):
 
     def add_wait(self, seconds: float) -> None:
         if self.draft is None:
-            self.status.setText("Create or open a flow first.")
+            notify(self, "Create or open a flow first.", "warning", status=self.status)
             return
         try:
             number = next_number(self.draft)
         except ValueError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "warning", status=self.status)
             return
         self.draft.items.append(VisualStep(number=number, kind="wait", seconds=seconds))
         self.dirty = True
@@ -961,13 +1032,29 @@ class FlowBuilderPage(QWidget):
 
     def _can_start(self) -> str | None:
         if self.busy:
+            notify(
+                self,
+                "Wait for the current device operation or run to finish.",
+                "warning",
+                status=self.status,
+            )
             return None
         serial = self._device_serial()
         if not serial:
-            self.status.setText("Select an online device on Devices first.")
+            notify(
+                self,
+                "Select an online device on Devices first.",
+                "warning",
+                status=self.status,
+            )
             return None
         if getattr(self.devices, "busy", False) or self.is_other_busy():
-            self.status.setText("Another device operation or run is in progress.")
+            notify(
+                self,
+                "Another device operation or run is in progress.",
+                "warning",
+                status=self.status,
+            )
             return None
         return serial
 
@@ -975,7 +1062,9 @@ class FlowBuilderPage(QWidget):
         if serial in self.confirmed_serials:
             return True
         if not self.confirm_live(serial):
-            self.status.setText("Run cancelled. No input was sent.")
+            notify(
+                self, "Run cancelled. No input was sent.", "warning", status=self.status
+            )
             return False
         self.confirmed_serials.add(serial)
         return True
@@ -988,10 +1077,11 @@ class FlowBuilderPage(QWidget):
         return AdbVisionDevice(AdbClient(executable), paths, multi_scale=multi_scale)
 
     def run_flow(self) -> None:
+        if self.draft is None:
+            notify(self, "Create or open a flow first.", "warning", status=self.status)
+            return
         serial = self._can_start()
-        if serial is None or self.draft is None:
-            if self.draft is None:
-                self.status.setText("Create or open a flow first.")
+        if serial is None:
             return
         if (self.dirty or self.entry_path is None) and not self.save():
             return
@@ -1005,7 +1095,7 @@ class FlowBuilderPage(QWidget):
                     flows[entry.workflow.id] = entry.workflow
             paths, children = prepare_dry_run(root, flows, self.templates.list())
         except (DryRunError, WorkflowStoreError, OSError, ValueError) as exc:
-            self.status.setText(f"Cannot run: {exc}")
+            notify(self, f"Cannot run: {exc}", "error", status=self.status)
             return
         if not self._confirmed(serial):
             return
@@ -1013,11 +1103,16 @@ class FlowBuilderPage(QWidget):
 
     def test_step(self, index: int) -> None:
         if self.draft is None or not 0 <= index < len(self.draft.items):
-            self.status.setText("Select a step to test.")
+            notify(self, "Select a step to test.", "warning", status=self.status)
             return
         item = self.draft.items[index]
         if not isinstance(item, VisualStep):
-            self.status.setText("Steps not made here cannot be tested on their own.")
+            notify(
+                self,
+                "Steps not made here cannot be tested on their own.",
+                "warning",
+                status=self.status,
+            )
             return
         serial = self._can_start()
         if serial is None:
@@ -1032,7 +1127,7 @@ class FlowBuilderPage(QWidget):
                 }
             )
         except ValueError as exc:
-            self.status.setText(f"Cannot test: {exc}")
+            notify(self, f"Cannot test: {exc}", "error", status=self.status)
             return
         names = set(step_templates(self.draft.flow_id, item).values())
         pending = {n: d for n, d in self.pending_images.items() if n in names}
@@ -1043,18 +1138,25 @@ class FlowBuilderPage(QWidget):
                 if t.name in names - pending.keys() and t.category == self.draft.flow_id
             }
         except OSError as exc:
-            self.status.setText(f"Cannot read templates: {exc}")
+            notify(self, f"Cannot read templates: {exc}", "error", status=self.status)
             return
         missing = names - pending.keys() - saved.keys()
         if missing:
-            self.status.setText(f"Missing image for {', '.join(sorted(missing))}.")
+            notify(
+                self,
+                f"Missing image for {', '.join(sorted(missing))}.",
+                "warning",
+                status=self.status,
+            )
             return
         if not self._confirmed(serial):
             return
         try:
             temporary = write_temp_templates(pending, self.temp_directory)
         except OSError as exc:
-            self.status.setText(f"Cannot prepare test images: {exc}")
+            notify(
+                self, f"Cannot prepare test images: {exc}", "error", status=self.status
+            )
             return
         self._start(
             workflow,
@@ -1072,7 +1174,7 @@ class FlowBuilderPage(QWidget):
         except (OSError, ValueError) as exc:
             if cleanup:
                 cleanup()
-            self.status.setText(f"Cannot run: {exc}")
+            notify(self, f"Cannot run: {exc}", "error", status=self.status)
             return
         self.diagnostic_record = None
         self.diagnostic_button.setEnabled(False)
@@ -1107,7 +1209,12 @@ class FlowBuilderPage(QWidget):
         if self.run_worker is not None:
             self.run_worker.runner.stop()
             self.stop_button.setEnabled(False)
-            self.status.setText("Stopping after the current operation…")
+            notify(
+                self,
+                "Stopping after the current operation…",
+                "info",
+                status=self.status,
+            )
 
     def _tick(self) -> None:
         self.elapsed.setText(f"{time.monotonic() - self.started:.1f} s")
@@ -1117,11 +1224,8 @@ class FlowBuilderPage(QWidget):
 
     def _outcome(self, state: str, message: str) -> None:
         self.last_outcome = state
-        self.status.setText(message)
-        if state == "failed":
-            logger.warning("Live run failed: %s", message)
-        else:
-            logger.info("Live run %s: %s", state, message)
+        level = {"completed": "success", "stopped": "info"}.get(state, "error")
+        notify(self, message, level, status=self.status)
 
     def _save_diagnostic(self, data: bytes, step_id: str, reason: str) -> None:
         try:

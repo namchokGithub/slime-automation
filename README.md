@@ -47,6 +47,8 @@ In Templates, **Compare retry states** compares two selected saved templates aga
 
 See `Overview.md` for requirements and `docs/architecture.md` for the current architecture.
 
+![slimes](/src/assets/images/rimuru-128x128.png)
+
 ---
 
 © 2026 Namchok Singhachai. Slime Automation is released under the MIT License.

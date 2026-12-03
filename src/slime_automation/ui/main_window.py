@@ -31,8 +31,10 @@ from slime_automation.ui.pages.teach import TeachPage
 from slime_automation.ui.pages.vision import VisionPage
 from slime_automation.ui.pages.workflows import WorkflowsPage
 from slime_automation.ui.style import stylesheet
+from slime_automation.ui.widgets.notifications import NotificationHost
 from slime_automation.ui.widgets.title_bar import (
     RESIZE_MARGIN,
+    TITLE_BAR_HEIGHT,
     TitleBar,
     resize_edges,
     round_windows_corners,
@@ -228,6 +230,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(sidebar)
         layout.addWidget(content, 1)
         self.setCentralWidget(root)
+        self.notifications = NotificationHost(root, top_margin=TITLE_BAR_HEIGHT + 8)
         QApplication.instance().installEventFilter(self)
         self.apply_theme(read_theme(self.settings_page.path))
 

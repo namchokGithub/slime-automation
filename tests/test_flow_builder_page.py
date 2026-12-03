@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
+from slime_automation.ui.widgets.notifications import NotificationHost
 
 
 class DevicePage:
@@ -258,3 +259,55 @@ def test_select_step_loads_settings_and_updates_without_image(page):
     page.update_step()
     assert page.save()
     assert saved_steps(page)[1]["timeout"] == 45
+
+
+def test_blocked_action_notifies_warning(page):
+    page.devices.device_list.value = "test-serial"
+    host = NotificationHost(page)
+    page.run_flow()
+    assert [(b.level, b.text) for b in host.bars()] == [
+        ("warning", "Create or open a flow first.")
+    ]
+
+
+def test_save_notifies_success(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    host = NotificationHost(page)
+    assert page.save() is True
+    assert [b.level for b in host.bars()] == ["success"]
+
+
+def test_tiny_box_notifies_warning(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    host = NotificationHost(page)
+    page.set_box("target", (0, 0, 1, 1))
+    page.add_step()
+    assert [b.level for b in host.bars()] == ["warning"]
+
+
+def test_run_without_flow_or_device_warns_once(page):
+    host = NotificationHost(page)
+    page.run_flow()
+    assert [(b.level, b.text) for b in host.bars()] == [
+        ("warning", "Create or open a flow first.")
+    ]
+
+
+def test_run_while_busy_warns(page):
+    page.devices.device_list.value = "test-serial"
+    page.new_flow("daily", "Daily")
+    page.add_wait(1.0)
+    host = NotificationHost(page)
+
+    class Busy:
+        def isRunning(self):
+            return True
+
+    page.adb_worker = Busy()
+    page.run_flow()
+    page.adb_worker = None
+    assert [b.level for b in host.bars()] == ["warning"]
+    assert "finish" in host.bars()[0].text

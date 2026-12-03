@@ -4,6 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from slime_automation.ui.pages.settings import SettingsPage
+from slime_automation.ui.widgets.notifications import NotificationHost
 
 
 def test_settings_save_reload_and_invalid_file(tmp_path):
@@ -75,5 +76,17 @@ def test_retry_default_persists_and_rejects_invalid_values(tmp_path):
     for invalid in (-1, 11, True, 1.5, "3"):
         path.write_text(json.dumps({"default_retry_limit": invalid}), encoding="utf-8")
         assert read_retry_default(path) == 0
+    page.close()
+    app.processEvents()
+
+
+def test_save_notifies_success(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    page = SettingsPage(tmp_path / "preferences.json")
+    host = NotificationHost(page)
+    page.save()
+    (bar,) = host.bars()
+    assert bar.level == "success"
+    assert bar.text == page.status.text()
     page.close()
     app.processEvents()

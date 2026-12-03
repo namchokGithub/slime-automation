@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
+from slime_automation.ui.widgets.notifications import NotificationHost
 
 
 class DevicePage:
@@ -227,3 +228,14 @@ def test_running_disables_editing(setup):
     finish(app, page)
     assert page.add_button.isEnabled()
     assert states == [True, False]
+
+
+def test_failed_run_notifies_error(setup):
+    app, page, adapter, _ = setup
+    host = NotificationHost(page)
+    page.step_timeout.setValue(0.5)
+    add_steps(page, 1)
+    adapter.missing = {"daily__s01_target"}
+    page.run_flow()
+    finish(app, page)
+    assert host.bars()[0].level == "error"

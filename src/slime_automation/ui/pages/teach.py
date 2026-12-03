@@ -24,6 +24,7 @@ from slime_automation.ui.pages.settings import (
     read_creation_defaults,
     read_retry_default,
 )
+from slime_automation.ui.widgets.notifications import notify
 
 
 class TeachPage(QWidget):
@@ -180,15 +181,23 @@ class TeachPage(QWidget):
         selected = self.workflow.currentData()
         name = self.template.currentData()
         if not selected or not name:
-            self.status.setText(
-                "Create or duplicate a workflow and save a template first."
+            notify(
+                self,
+                "Create or duplicate a workflow and save a template first.",
+                "warning",
+                status=self.status,
             )
             return
         matches = [
             item for item in self.records if item.name.casefold() == name.casefold()
         ]
         if len(matches) != 1:
-            self.status.setText("Template names must be unique before adding a step.")
+            notify(
+                self,
+                "Template names must be unique before adding a step.",
+                "warning",
+                status=self.status,
+            )
             return
         path = Path(selected)
         try:
@@ -207,6 +216,11 @@ class TeachPage(QWidget):
             changed = append_step(workflow, step)
             self.workflows.update(path, changed.model_dump(mode="json"), expected)
         except (OSError, WorkflowStoreError, ValueError) as exc:
-            self.status.setText(f"Cannot add step: {exc}")
+            notify(self, f"Cannot add step: {exc}", "error", status=self.status)
             return
-        self.status.setText("Step added. Review and dry-run before real use.")
+        notify(
+            self,
+            "Step added. Review and dry-run before real use.",
+            "success",
+            status=self.status,
+        )

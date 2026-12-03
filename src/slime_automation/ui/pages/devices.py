@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.adb.client import AdbClient
+from slime_automation.ui.widgets.notifications import notify
 
 
 class AdbWorker(QThread):
@@ -149,8 +150,11 @@ class DevicesPage(QWidget):
                 json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8"
             )
         except OSError:
-            self.status.setText(
-                "Could not save device settings. Check folder permissions."
+            notify(
+                self,
+                "Could not save device settings. Check folder permissions.",
+                "error",
+                status=self.status,
             )
 
     @property
@@ -177,11 +181,14 @@ class DevicesPage(QWidget):
             return
         self.worker = AdbWorker(operation, self)
         self.worker.succeeded.connect(callback)
-        self.worker.failed.connect(self.status.setText)
+        self.worker.failed.connect(self._failed)
         self.worker.finished.connect(self._finished)
         self._set_enabled(False)
         self.status.setText("Working…")
         self.worker.start()
+
+    def _failed(self, message: str) -> None:
+        notify(self, message, "error", status=self.status)
 
     def _finished(self) -> None:
         worker = self.worker
@@ -223,8 +230,11 @@ class DevicesPage(QWidget):
                 )
             index = self.device_list.findData(selected) if selected else -1
             self.device_list.setCurrentIndex(index if index >= 0 else -1)
-            self.status.setText(
-                f"Found {len(devices)} device(s). Select an online device."
+            notify(
+                self,
+                f"Found {len(devices)} device(s). Select an online device.",
+                "success",
+                status=self.status,
             )
 
         self._start(lambda worker: client.devices(), show)
@@ -248,7 +258,12 @@ class DevicesPage(QWidget):
                     device.serial if device.state == "device" else None,
                 )
             self.device_list.setCurrentIndex(-1)
-            self.status.setText(message + " Select an online device.")
+            notify(
+                self,
+                message + " Select an online device.",
+                "success",
+                status=self.status,
+            )
 
         self._start(connect, show)
 
@@ -261,7 +276,7 @@ class DevicesPage(QWidget):
         def show(message):
             self.device_list.removeItem(self.device_list.currentIndex())
             self.clear_preview()
-            self.status.setText(message)
+            notify(self, message, "success", status=self.status)
 
         self._start(lambda worker: client.disconnect(serial), show)
 
@@ -282,7 +297,7 @@ class DevicesPage(QWidget):
             self.info_label.setText(
                 f"{serial} · {model or 'Unknown model'} · {size[0]} × {size[1]}"
             )
-            self.status.setText("Device information updated.")
+            notify(self, "Device information updated.", "success", status=self.status)
 
         self._start(fetch, show)
 
@@ -295,13 +310,18 @@ class DevicesPage(QWidget):
         def show(data):
             image = QPixmap()
             if not image.loadFromData(data, "PNG"):
-                self.status.setText("ADB returned an invalid screenshot.")
+                notify(
+                    self,
+                    "ADB returned an invalid screenshot.",
+                    "error",
+                    status=self.status,
+                )
                 return
             self.image = image
             self.screenshot_data = data
             self.screenshot_changed.emit(data)
             self._scale_preview()
-            self.status.setText("Screenshot captured.")
+            notify(self, "Screenshot captured.", "success", status=self.status)
 
         self._start(lambda worker: client.screenshot(serial), show)
 
@@ -324,11 +344,18 @@ class DevicesPage(QWidget):
             with path.open("xb") as handle:
                 handle.write(self.screenshot_data)
         except FileExistsError:
-            self.status.setText("File already exists. Choose a new filename.")
+            notify(
+                self,
+                "File already exists. Choose a new filename.",
+                "warning",
+                status=self.status,
+            )
         except OSError as exc:
-            self.status.setText(f"Could not save screenshot: {exc}")
+            notify(
+                self, f"Could not save screenshot: {exc}", "error", status=self.status
+            )
         else:
-            self.status.setText("Screenshot saved.")
+            notify(self, "Screenshot saved.", "success", status=self.status)
 
     def _scale_preview(self) -> None:
         if not self.image.isNull():

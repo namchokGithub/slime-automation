@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.ui.dialogs.diagnostic import DiagnosticViewer
+from slime_automation.ui.widgets.notifications import notify
 
 
 class LogEmitter(QObject):
@@ -102,9 +103,9 @@ class LogsPage(QWidget):
         self.text.verticalScrollBar().setValue(self.text.verticalScrollBar().maximum())
 
     def clear_logs(self):
+        notify(self, "Logs cleared.", "success", status=self.status)
         self.records.clear()
         self._render()
-        self.status.setText("Logs cleared.")
 
     def set_diagnostic(self, record):
         self.diagnostic_record = record
@@ -140,9 +141,9 @@ class LogsPage(QWidget):
         try:
             self.export_to(Path(filename))
         except OSError as exc:
-            self.status.setText(f"Could not export logs: {exc}")
+            notify(self, f"Could not export logs: {exc}", "error", status=self.status)
         else:
-            self.status.setText("Visible logs exported.")
+            notify(self, "Visible logs exported.", "success", status=self.status)
 
     def dispose(self):
         logging.getLogger("slime_automation").removeHandler(self.handler)

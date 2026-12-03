@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from slime_automation.adb.client import Device
 from slime_automation.ui.pages.devices import DevicesPage
+from slime_automation.ui.widgets.notifications import NotificationHost
 
 
 class FakeAdb:
@@ -164,5 +165,18 @@ def test_save_device_screenshot_never_overwrites_existing(tmp_path, monkeypatch)
     page.save_screenshot()
     assert "already exists" in page.status.text().lower()
     assert destination.read_bytes() == b"example png"
+    page.close()
+    app.processEvents()
+
+
+def test_settings_write_failure_notifies_error(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    parent = tmp_path / "not_a_folder"
+    parent.write_text("file", encoding="utf-8")
+    page = DevicesPage(settings_path=parent / "settings.json")
+    host = NotificationHost(page)
+    page.save_settings()
+    (bar,) = host.bars()
+    assert bar.level == "error"
     page.close()
     app.processEvents()

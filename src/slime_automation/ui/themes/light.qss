@@ -86,3 +86,13 @@ QToolButton#titleButton:hover { background: #E5E5E5; }
 QToolButton#titleButton:pressed { background: #D9D9D9; }
 QToolButton#closeButton:hover { background: #C42B1C; }
 QToolButton#closeButton:pressed { background: #C83C30; }
+
+/* Notifications (InfoBar) */
+QWidget#notificationHost { background: transparent; }
+QFrame#infoBar[level="info"] { background: #F6F6F6; border: 1px solid #E5E5E5; border-radius: 6px; }
+QFrame#infoBar[level="success"] { background: #DFF6DD; border: 1px solid #C4E7C0; border-radius: 6px; }
+QFrame#infoBar[level="warning"] { background: #FFF4CE; border: 1px solid #F2DFA0; border-radius: 6px; }
+QFrame#infoBar[level="error"] { background: #FDE7E9; border: 1px solid #F4C7CB; border-radius: 6px; }
+QFrame#infoBar QLabel { background: transparent; border: none; color: #1B1B1B; }
+QToolButton#infoBarClose { background: transparent; border: none; border-radius: 4px; color: #1B1B1B; padding: 2px 6px; font-size: 11px; }
+QToolButton#infoBarClose:hover { background: #0000000F; }

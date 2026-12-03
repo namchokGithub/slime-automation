@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slime_automation.ui.widgets.notifications import notify
+
 logger = logging.getLogger("slime_automation.settings")
 
 
@@ -234,7 +236,12 @@ class SettingsPage(QWidget):
         except FileNotFoundError:
             existing = {}
         except (OSError, ValueError, TypeError) as exc:
-            self.status.setText(f"Could not read existing settings: {exc}")
+            notify(
+                self,
+                f"Could not read existing settings: {exc}",
+                "error",
+                status=self.status,
+            )
             return
         values = {
             **existing,
@@ -251,12 +258,15 @@ class SettingsPage(QWidget):
             temporary.write_text(json.dumps(values, indent=2), encoding="utf-8")
             temporary.replace(self.path)
         except OSError as exc:
-            self.status.setText(f"Could not save settings: {exc}")
+            notify(self, f"Could not save settings: {exc}", "error", status=self.status)
             return
         finally:
             with suppress(OSError):
                 temporary.unlink(missing_ok=True)
-        self.status.setText(
-            "Settings saved. Theme applied; new dry runs and newly created items will use their defaults."
+        notify(
+            self,
+            "Settings saved. Theme applied; new dry runs and newly created items will use their defaults.",
+            "success",
+            status=self.status,
         )
         self.changed.emit(values["poll_interval"], values["multi_scale"])
