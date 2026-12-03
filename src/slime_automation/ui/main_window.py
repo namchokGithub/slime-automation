@@ -29,6 +29,7 @@ from slime_automation.ui.pages.settings import (
 from slime_automation.ui.pages.teach import TeachPage
 from slime_automation.ui.pages.vision import VisionPage
 from slime_automation.ui.pages.workflows import WorkflowsPage
+from slime_automation.ui.style import stylesheet
 
 PAGES = (
     (
@@ -93,7 +94,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Slime Automation")
         self.setWindowIcon(application_icon())
-        self.resize(1000, 680)
+        self.resize(1180, 780)
         self.setMinimumSize(680, 440)
         root = QWidget()
         layout = QHBoxLayout(root)
@@ -126,7 +127,7 @@ class MainWindow(QMainWindow):
         self.navigation = QListWidget()
         self.navigation.setAccessibleName("Main navigation")
         side_layout.addWidget(self.navigation, 1)
-        note = QLabel("Desktop companion\nLocal · Live runs from Flow Builder")
+        note = QLabel("Desktop companion\nLocal · Live runs enabled")
         note.setObjectName("sidebarNote")
         side_layout.addWidget(note)
         self.pages = QStackedWidget()
@@ -201,8 +202,7 @@ class MainWindow(QMainWindow):
     def apply_theme(self, theme: str) -> None:
         if theme not in ("dark", "light"):
             theme = "dark"
-        stylesheet = Path(__file__).parent / "themes" / f"{theme}.qss"
-        self.setStyleSheet(stylesheet.read_text(encoding="utf-8"))
+        self.setStyleSheet(stylesheet(theme))
 
     def _navigate(self, name: str) -> None:
         for index in range(self.navigation.count()):

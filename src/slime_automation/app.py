@@ -7,6 +7,7 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from slime_automation.ui.main_window import MainWindow, application_icon
+from slime_automation.ui.style import apply_platform_style
 
 
 class JsonFormatter(logging.Formatter):
@@ -58,6 +59,7 @@ def main() -> int:
     if QApplication.instance() is None:
         set_windows_app_id()
     app = QApplication.instance() or QApplication(sys.argv)
+    apply_platform_style(app)
     app.setWindowIcon(application_icon())
     window = MainWindow()
     window.show()

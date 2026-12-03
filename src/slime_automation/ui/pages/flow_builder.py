@@ -13,12 +13,14 @@ from numpy.typing import NDArray
 from PySide6.QtCore import QLocale, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QButtonGroup,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -27,7 +29,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
+    QSizePolicy,
     QSpinBox,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -96,6 +101,28 @@ def to_qimage(image: NDArray[np.uint8]) -> QImage:
     return QImage.fromData(encode_png(image), "PNG")
 
 
+class FitCropView(CropView):
+    """Crop view that always shows the whole screenshot, scaled to fit."""
+
+    def __init__(self, image: QImage) -> None:
+        super().__init__(image)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setMinimumSize(360, 160)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def _fit(self) -> None:
+        self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._fit()
+
+
 class FlowBuilderPage(QWidget):
     running_changed = Signal(bool)
     idle = Signal()
@@ -153,9 +180,32 @@ class FlowBuilderPage(QWidget):
 
     # ----- layout -------------------------------------------------------------
 
+    def _card(self, layout_type=QVBoxLayout) -> tuple[QFrame, QBoxLayout]:
+        card = QFrame()
+        card.setObjectName("card")
+        inner = layout_type(card)
+        inner.setContentsMargins(14, 12, 14, 12)
+        inner.setSpacing(8)
+        return card, inner
+
+    @staticmethod
+    def _section(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("sectionTitle")
+        return label
+
     def _build(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        content = QWidget()
+        content.setMinimumSize(720, 600)
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setSpacing(10)
         title = QLabel("Flow Builder")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
@@ -163,40 +213,50 @@ class FlowBuilderPage(QWidget):
             "Open a screenshot, drag a box around what to tap, and add it as a step. "
             "Run sends real taps to the device selected on Devices."
         )
+        intro.setObjectName("intro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        header = QHBoxLayout()
+        header_card, header = self._card(QHBoxLayout)
         self.flow_select = QComboBox()
-        self.flow_select.setMinimumContentsLength(16)
+        self.flow_select.setMinimumContentsLength(10)
+        self.flow_select.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
         self.flow_select.activated.connect(self._flow_selected)
         self.new_button = QPushButton("New flow")
         self.new_button.clicked.connect(self._ask_new_flow)
         self.save_button = QPushButton("Save")
+        self.save_button.setObjectName("primaryButton")
         self.save_button.clicked.connect(self.save)
         self.flow_timeout = QDoubleSpinBox()
         self.flow_timeout.setLocale(QLocale.c())
         self.flow_timeout.setRange(1, 3600)
+        self.flow_timeout.setDecimals(0)
         self.flow_timeout.setValue(600)
         self.flow_timeout.setSuffix(" s")
+        self.flow_timeout.setMinimumWidth(96)
         self.flow_timeout.valueChanged.connect(self._timeout_changed)
         header.addWidget(QLabel("Flow"))
         header.addWidget(self.flow_select, 1)
         header.addWidget(self.new_button)
         header.addWidget(self.save_button)
-        header.addWidget(QLabel("Flow time limit"))
+        header.addSpacing(16)
+        header.addWidget(QLabel("Time limit"))
         header.addWidget(self.flow_timeout)
-        layout.addLayout(header)
+        layout.addWidget(header_card)
 
-        body = QHBoxLayout()
-        layout.addLayout(body, 1)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        layout.addWidget(splitter, 1)
 
-        left = QVBoxLayout()
-        left.addWidget(QLabel("Steps"))
+        left_card, left = self._card()
+        left_card.setMinimumWidth(220)
+        left.addWidget(self._section("Steps"))
         self.step_list = QListWidget()
+        self.step_list.setObjectName("stepList")
         self.step_list.currentRowChanged.connect(self._step_selected)
         self.step_list.setIconSize(QSize(64, 40))
-        self.step_list.setMinimumWidth(260)
         left.addWidget(self.step_list, 1)
         moves = QHBoxLayout()
         self.up_button = QPushButton("Up")
@@ -214,92 +274,133 @@ class FlowBuilderPage(QWidget):
         self.wait_seconds.setRange(0.1, 3600)
         self.wait_seconds.setValue(1.0)
         self.wait_seconds.setSuffix(" s")
+        self.wait_seconds.setMinimumWidth(90)
         self.wait_button = QPushButton("Add wait")
         self.wait_button.clicked.connect(
             lambda: self.add_wait(self.wait_seconds.value())
         )
-        wait_row.addWidget(self.wait_seconds)
-        wait_row.addWidget(self.wait_button)
+        wait_row.addWidget(self.wait_seconds, 1)
+        wait_row.addWidget(self.wait_button, 1)
         left.addLayout(wait_row)
-        body.addLayout(left)
+        splitter.addWidget(left_card)
 
-        right = QVBoxLayout()
-        image_row = QHBoxLayout()
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.setChildrenCollapsible(False)
+        right.setMinimumWidth(460)
+        image_card, image_box = self._card()
+        sources = QHBoxLayout()
         self.open_button = QPushButton("Open image…")
         self.open_button.clicked.connect(self._open_image)
         self.capture_button = QPushButton("Capture from device")
         self.capture_button.clicked.connect(self._capture)
+        sources.addWidget(self._section("Screenshot"))
+        sources.addStretch()
+        sources.addWidget(self.open_button)
+        sources.addWidget(self.capture_button)
+        image_box.addLayout(sources)
+        size_row = QHBoxLayout()
         self.target_width = QSpinBox()
         self.target_height = QSpinBox()
         for spin in (self.target_width, self.target_height):
             spin.setLocale(QLocale.c())
             spin.setRange(0, 10000)
             spin.setSpecialValueText("—")
+            spin.setMinimumWidth(88)
         self.device_size_button = QPushButton("Use device size")
         self.device_size_button.clicked.connect(self._fetch_device_size)
-        image_row.addWidget(self.open_button)
-        image_row.addWidget(self.capture_button)
-        image_row.addStretch()
-        image_row.addWidget(QLabel("Device size"))
-        image_row.addWidget(self.target_width)
-        image_row.addWidget(QLabel("×"))
-        image_row.addWidget(self.target_height)
-        image_row.addWidget(self.device_size_button)
-        right.addLayout(image_row)
+        size_label = QLabel("Device size")
+        size_label.setObjectName("hint")
+        size_row.addWidget(size_label)
+        size_row.addWidget(self.target_width)
+        size_row.addWidget(QLabel("×"))
+        size_row.addWidget(self.target_height)
+        size_row.addWidget(self.device_size_button)
+        size_row.addStretch()
+        image_box.addLayout(size_row)
+        draw_row = QHBoxLayout()
+        self.draw_role = QComboBox()
+        for role, label in ROLE_LABELS.items():
+            self.draw_role.addItem(label, role)
+        self.draw_role.setMinimumWidth(150)
+        draw_label = QLabel("Drag draws")
+        draw_label.setObjectName("hint")
+        draw_row.addWidget(draw_label)
+        draw_row.addWidget(self.draw_role)
+        draw_row.addStretch()
+        image_box.addLayout(draw_row)
         self.image_area = QVBoxLayout()
         self.image_placeholder = QLabel(
             "Open a screenshot or capture the device screen."
         )
+        self.image_placeholder.setObjectName("hint")
         self.image_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_placeholder.setMinimumSize(440, 260)
+        self.image_placeholder.setMinimumSize(360, 160)
         self.image_area.addWidget(self.image_placeholder)
-        right.addLayout(self.image_area, 1)
+        image_box.addLayout(self.image_area, 1)
+        right.addWidget(image_card)
 
-        form = QFormLayout()
-        modes = QHBoxLayout()
+        settings_card, settings = self._card()
+        settings.addWidget(self._section("Step settings"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
         self.mode_image = QRadioButton("Find image, tap it")
         self.mode_point = QRadioButton("Tap box centre")
         self.mode_image.setChecked(True)
         self.mode_group = QButtonGroup(self)
         self.mode_group.addButton(self.mode_image)
         self.mode_group.addButton(self.mode_point)
-        modes.addWidget(self.mode_image)
-        modes.addWidget(self.mode_point)
-        form.addRow("Tap mode", modes)
         self.check_other = QCheckBox("Check a different area before tapping")
-        form.addRow("Screen check", self.check_other)
         self.has_next = QCheckBox("Wait for a next-screen area after tapping")
-        form.addRow("Next screen", self.has_next)
-        self.draw_role = QComboBox()
-        for role, label in ROLE_LABELS.items():
-            self.draw_role.addItem(label, role)
-        form.addRow("Box being drawn", self.draw_role)
         self.step_timeout = QDoubleSpinBox()
         self.step_timeout.setLocale(QLocale.c())
         self.step_timeout.setRange(0.5, 3600)
         self.step_timeout.setValue(30)
         self.step_timeout.setSuffix(" s")
-        form.addRow("Wait up to", self.step_timeout)
         self.threshold = QDoubleSpinBox()
         self.threshold.setLocale(QLocale.c())
         self.threshold.setRange(0.8, 1.0)
         self.threshold.setSingleStep(0.01)
         self.threshold.setValue(0.8)
-        form.addRow("Match threshold", self.threshold)
-        right.addLayout(form)
+        for spin in (self.step_timeout, self.threshold):
+            spin.setMinimumWidth(110)
+        grid.addWidget(QLabel("Tap mode"), 0, 0)
+        modes = QHBoxLayout()
+        modes.setSpacing(20)
+        modes.addWidget(self.mode_image)
+        modes.addWidget(self.mode_point)
+        modes.addStretch()
+        grid.addLayout(modes, 0, 1, 1, 4)
+        grid.addWidget(self.check_other, 1, 1, 1, 3)
+        grid.addWidget(self.has_next, 2, 1, 1, 3)
+        grid.addWidget(QLabel("Wait up to"), 3, 0)
+        grid.addWidget(self.step_timeout, 3, 1)
+        grid.addWidget(QLabel("Match threshold"), 3, 2)
+        grid.addWidget(self.threshold, 3, 3)
+        grid.setColumnStretch(4, 1)
+        settings.addLayout(grid)
         step_buttons = QHBoxLayout()
         self.add_button = QPushButton("Add step")
+        self.add_button.setObjectName("primaryButton")
         self.add_button.clicked.connect(self.add_step)
         self.update_button = QPushButton("Update selected step")
         self.update_button.clicked.connect(self.update_step)
-        step_buttons.addWidget(self.add_button)
+        step_buttons.addStretch()
         step_buttons.addWidget(self.update_button)
-        right.addLayout(step_buttons)
-        body.addLayout(right, 1)
+        step_buttons.addWidget(self.add_button)
+        settings.addLayout(step_buttons)
+        right.addWidget(settings_card)
+        right.setStretchFactor(0, 1)
+        right.setStretchFactor(1, 0)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([300, 700])
 
-        self.run_bar = QHBoxLayout()
-        layout.addLayout(self.run_bar)
+        run_card, self.run_bar = self._card(QHBoxLayout)
+        layout.addWidget(run_card)
         self.status = QLabel("Create a new flow or select one to edit.")
+        self.status.setObjectName("status")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.edit_controls = [
@@ -568,7 +669,7 @@ class FlowBuilderPage(QWidget):
             self.image_area.removeWidget(self.view)
             self.view.deleteLater()
         self.image_placeholder.hide()
-        self.view = CropView(to_qimage(image))
+        self.view = FitCropView(to_qimage(image))
         self.view.selection_item.setVisible(False)
         self.view.selection.connect(
             lambda rect: self.set_box(
@@ -817,6 +918,7 @@ class FlowBuilderPage(QWidget):
         self.run_button.setObjectName("primaryButton")
         self.run_button.clicked.connect(self.run_flow)
         self.stop_button = QPushButton("Stop")
+        self.stop_button.setObjectName("dangerButton")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop)
         self.elapsed = QLabel("")

@@ -7,12 +7,13 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QLocale, Signal
+from PySide6.QtCore import QLocale, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QLabel,
     QPushButton,
     QScrollArea,
@@ -148,10 +149,21 @@ class SettingsPage(QWidget):
         description = QLabel(
             "Dry-run settings apply to new runs. Step defaults apply only when creating steps; existing workflows are unchanged."
         )
+        description.setObjectName("intro")
         description.setWordWrap(True)
         layout.addWidget(description)
+        card = QFrame()
+        card.setObjectName("card")
+        card.setMaximumWidth(760)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(18, 16, 18, 16)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(10)
         self.theme = QComboBox()
         self.theme.addItem("Dark", "dark")
         self.theme.addItem("Light", "light")
@@ -178,6 +190,14 @@ class SettingsPage(QWidget):
         self.default_retry.setToolTip(
             "Additional attempts for new wait-for steps after the first attempt times out."
         )
+        for field in (
+            self.theme,
+            self.poll,
+            self.default_threshold,
+            self.action_timeout,
+            self.default_retry,
+        ):
+            field.setMinimumWidth(140)
         self.default_threshold.setValue(read_creation_defaults(self.path)[0])
         self.action_timeout.setValue(read_creation_defaults(self.path)[1])
         self.poll.setValue(read_preferences(self.path)[0])
@@ -191,10 +211,14 @@ class SettingsPage(QWidget):
         help_text = QLabel(
             "Retries are additional wait-for attempts after a timeout; 0 means one attempt. Each attempt uses the step timeout, subject to the workflow timeout."
         )
+        help_text.setObjectName("hint")
         help_text.setWordWrap(True)
         form.addRow("", help_text)
-        layout.addLayout(form)
+        card_layout.addLayout(form)
+        layout.addWidget(card)
         button = QPushButton("Save settings")
+        button.setObjectName("primaryButton")
+        button.setMaximumWidth(200)
         button.clicked.connect(self.save)
         layout.addWidget(button)
         self.status = QLabel("")
