@@ -43,7 +43,8 @@ def test_main_window_uses_vision_page_and_receives_screenshot():
 
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
-    window.navigation.setCurrentRow(3)
+    rows = [window.navigation.item(i).text() for i in range(window.navigation.count())]
+    window.navigation.setCurrentRow(rows.index("Templates"))
     assert window.pages.currentWidget() is window.vision_page
     window.devices_page.screenshot_changed.emit(b"test")
     assert window.vision_page.screenshot == b"test"

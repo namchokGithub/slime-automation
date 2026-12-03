@@ -13,7 +13,9 @@ def test_navigation_displays_each_page():
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
     assert window.pages.currentIndex() == 0
-    assert window.navigation.count() == 7
+    assert window.navigation.count() == 8
+    names = [window.navigation.item(i).text() for i in range(8)]
+    assert names.index("Flow Builder") == names.index("Workflows") + 1
     for index in range(window.navigation.count()):
         window.navigation.setCurrentRow(index)
         app.processEvents()
@@ -22,6 +24,16 @@ def test_navigation_displays_each_page():
             window.pages.currentWidget().windowTitle()
             == window.navigation.item(index).text()
         )
+    window.close()
+
+
+def test_flow_builder_running_disables_dashboard_start():
+    QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.flow_builder_page.running_changed.emit(True)
+    assert not window.dashboard_page.start_button.isEnabled()
+    window.flow_builder_page.running_changed.emit(False)
+    assert window.dashboard_page.start_button.isEnabled()
     window.close()
 
 

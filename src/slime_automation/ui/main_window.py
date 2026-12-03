@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from slime_automation.ui.pages.dashboard import DashboardPage
 from slime_automation.ui.pages.devices import DevicesPage
+from slime_automation.ui.pages.flow_builder import FlowBuilderPage
 from slime_automation.ui.pages.logs import LogsPage
 from slime_automation.ui.pages.placeholder import make_page
 from slime_automation.ui.pages.settings import (
@@ -44,6 +45,11 @@ PAGES = (
         "Workflows",
         "Workflow library",
         "Create and manage automation workflows in a later phase.",
+    ),
+    (
+        "Flow Builder",
+        "Flow builder",
+        "Build and run flows from screenshots.",
     ),
     (
         "Templates",
@@ -120,7 +126,7 @@ class MainWindow(QMainWindow):
         self.navigation = QListWidget()
         self.navigation.setAccessibleName("Main navigation")
         side_layout.addWidget(self.navigation, 1)
-        note = QLabel("Desktop companion\nLocal · Dry-run mode")
+        note = QLabel("Desktop companion\nLocal · Live runs from Flow Builder")
         note.setObjectName("sidebarNote")
         side_layout.addWidget(note)
         self.pages = QStackedWidget()
@@ -138,6 +144,16 @@ class MainWindow(QMainWindow):
         self.dashboard_page.idle.connect(self._finish_close)
         self.vision_page = VisionPage()
         self.workflows_page = WorkflowsPage()
+        self.flow_builder_page = FlowBuilderPage(
+            self.devices_page,
+            settings_path=self.settings_page.path,
+            preferences=lambda: read_preferences(self.settings_page.path),
+            is_other_busy=lambda: self.dashboard_page.busy,
+        )
+        self.flow_builder_page.running_changed.connect(
+            lambda running: self.dashboard_page.start_button.setEnabled(not running)
+        )
+        self.flow_builder_page.idle.connect(self._finish_close)
         self.teach_page = TeachPage()
         self.settings_page.changed.connect(
             lambda _poll, _scale: self.teach_page.timeout.setValue(
@@ -162,6 +178,8 @@ class MainWindow(QMainWindow):
                 page = self.devices_page
             elif name == "Workflows":
                 page = self.workflows_page
+            elif name == "Flow Builder":
+                page = self.flow_builder_page
             elif name == "Logs":
                 page = self.logs_page
             elif name == "Settings":
@@ -193,11 +211,17 @@ class MainWindow(QMainWindow):
                 return
 
     def closeEvent(self, event) -> None:
-        if self.devices_page.busy or self.vision_page.busy or self.dashboard_page.busy:
+        if (
+            self.devices_page.busy
+            or self.vision_page.busy
+            or self.dashboard_page.busy
+            or self.flow_builder_page.busy
+        ):
             self._close_pending = True
             self.devices_page.cancel()
             self.vision_page.cancel()
             self.dashboard_page.cancel()
+            self.flow_builder_page.cancel()
             event.ignore()
             return
         self.logs_page.dispose()
@@ -209,5 +233,6 @@ class MainWindow(QMainWindow):
             and not self.devices_page.busy
             and not self.vision_page.busy
             and not self.dashboard_page.busy
+            and not self.flow_builder_page.busy
         ):
             self.close()

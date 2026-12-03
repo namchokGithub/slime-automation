@@ -1,6 +1,7 @@
 """Application preferences for workflow dry runs."""
 
 import json
+import logging
 import math
 from contextlib import suppress
 from pathlib import Path
@@ -19,6 +20,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+logger = logging.getLogger("slime_automation.settings")
 
 
 def read_preferences(path: Path) -> tuple[float, bool]:
@@ -81,6 +84,47 @@ def read_theme(path: Path) -> str:
         return theme if theme in ("dark", "light") else "dark"
     except (OSError, ValueError, TypeError, AttributeError):
         return "dark"
+
+
+def read_target_resolution(path: Path) -> tuple[int, int] | None:
+    """Last device resolution used to normalize Flow Builder images."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        value = data.get("target_resolution")
+        if (
+            not isinstance(value, list)
+            or len(value) != 2
+            or any(
+                isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 10000
+                for v in value
+            )
+        ):
+            return None
+        return value[0], value[1]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def write_target_resolution(path: Path, size: tuple[int, int]) -> None:
+    """Merge the resolution into the settings file atomically."""
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(existing, dict):
+            raise TypeError("Settings must contain a JSON object.")
+    except FileNotFoundError:
+        existing = {}
+    except (OSError, ValueError, TypeError):
+        logger.warning("Settings file unreadable; target resolution not saved.")
+        return
+    values = {**existing, "target_resolution": [int(size[0]), int(size[1])]}
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps(values, indent=2), encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
 
 
 class SettingsPage(QWidget):

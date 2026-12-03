@@ -308,7 +308,7 @@ Expected execution flow:
 12. Retry if permitted by the configured workflow.
 13. Otherwise, continue and complete the workflow.
 
-The actual workflow must be verified against real screenshots before enabling automatic execution.
+The actual workflow must be verified against real screenshots before relying on automatic execution. Since 2026-12-03 the user has enabled live execution from Flow Builder for user-built flows; the screen check before every tap remains mandatory, and the user is responsible for flows that spend resources.
 
 Use bounded execution counters and image-based state detection initially. OCR-based remaining attempt detection can be added later.
 

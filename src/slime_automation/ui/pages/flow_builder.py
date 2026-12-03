@@ -1,0 +1,1105 @@
+"""Build flows from screenshots: drag boxes, order steps, save, and run live."""
+
+import logging
+import re
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+from numpy.typing import NDArray
+from PySide6.QtCore import QLocale, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from slime_automation.adb.client import AdbClient
+from slime_automation.engine.adapter import AdbVisionDevice
+from slime_automation.engine.dryrun import DryRunError, prepare_dry_run
+from slime_automation.engine.flow_builder import (
+    FLOW_ID_PATTERN,
+    FlowDraft,
+    LockedStep,
+    Role,
+    VisualStep,
+    box_center,
+    from_workflow,
+    next_number,
+    normalization_mode,
+    step_data,
+    step_templates,
+    validate_box,
+)
+from slime_automation.engine.models import Workflow
+from slime_automation.engine.runner import WorkflowRunner, WorkflowStopped
+from slime_automation.storage.flows import (
+    FlowPartialSave,
+    FlowSaveError,
+    remove_temp_templates,
+    save_flow,
+    write_temp_templates,
+)
+from slime_automation.storage.templates import TemplateStore
+from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
+from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
+from slime_automation.ui.dialogs.normalize_image import NormalizeImageDialog
+from slime_automation.ui.dialogs.template_editor import CropView
+from slime_automation.ui.pages.devices import AdbWorker
+from slime_automation.ui.pages.settings import (
+    read_target_resolution,
+    write_target_resolution,
+)
+from slime_automation.vision.matching import MatchError
+from slime_automation.vision.resize import (
+    crop,
+    decode_image,
+    encode_png,
+    is_lossy,
+    resize_to,
+)
+
+logger = logging.getLogger("slime_automation.flow_builder")
+
+Rect = tuple[int, int, int, int]
+BOX_COLOURS: dict[str, str] = {
+    "target": "#62efb5",
+    "check": "#f5c542",
+    "next": "#6fb4ff",
+}
+ROLE_LABELS: dict[str, str] = {
+    "target": "Tap area",
+    "check": "Screen check",
+    "next": "Next screen",
+}
+
+
+def to_qimage(image: NDArray[np.uint8]) -> QImage:
+    return QImage.fromData(encode_png(image), "PNG")
+
+
+class FlowBuilderPage(QWidget):
+    running_changed = Signal(bool)
+    idle = Signal()
+
+    def __init__(
+        self,
+        devices,
+        workflows: WorkflowStore | None = None,
+        templates: TemplateStore | None = None,
+        *,
+        settings_path: Path | None = None,
+        adapter_factory=None,
+        preferences=None,
+        diagnostics_directory: Path | None = None,
+        confirm_live: Callable[[str], bool] | None = None,
+        is_other_busy: Callable[[], bool] | None = None,
+    ) -> None:
+        super().__init__()
+        self.setWindowTitle("Flow Builder")
+        data = Path.cwd() / ".slime-automation"
+        self.devices = devices
+        self.workflows = workflows or WorkflowStore(
+            data / "workflows", Path.cwd() / "workflows"
+        )
+        self.templates = templates or TemplateStore(data / "templates")
+        self.settings_path = settings_path or data / "preferences.json"
+        self.temp_directory = self.templates.directory.parent / "tmp"
+        self.adapter_factory = adapter_factory
+        self.preferences = preferences or (lambda: (0.25, True))
+        self.diagnostics_directory = diagnostics_directory or data / "diagnostics"
+        self.confirm_live = confirm_live or self._ask_live
+        self.confirm_discard: Callable[[], bool] = self._ask_discard
+        self.is_other_busy = is_other_busy or (lambda: False)
+        self.draft: FlowDraft | None = None
+        self.entry_path: Path | None = None
+        self.expected: bytes | None = None
+        self.pending_images: dict[str, bytes] = {}
+        self.image: NDArray[np.uint8] | None = None
+        self.boxes: dict[str, Rect] = {}
+        self.box_items: dict[str, object] = {}
+        self.dirty = False
+        self.adb_worker: AdbWorker | None = None
+        self.view: CropView | None = None
+        self.run_worker: FlowRunWorker | None = None
+        self.run_label = ""
+        self.last_outcome = ""
+        self.started = time.monotonic()
+        self.confirmed_serials: set[str] = set()
+        self.diagnostic_record: DiagnosticRecord | None = None
+        self._build()
+        self._build_run_bar()
+        self.refresh()
+        saved = read_target_resolution(self.settings_path)
+        self.set_target_resolution(saved)
+
+    # ----- layout -------------------------------------------------------------
+
+    def _build(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        title = QLabel("Flow Builder")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        intro = QLabel(
+            "Open a screenshot, drag a box around what to tap, and add it as a step. "
+            "Run sends real taps to the device selected on Devices."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        header = QHBoxLayout()
+        self.flow_select = QComboBox()
+        self.flow_select.setMinimumContentsLength(16)
+        self.flow_select.activated.connect(self._flow_selected)
+        self.new_button = QPushButton("New flow")
+        self.new_button.clicked.connect(self._ask_new_flow)
+        self.save_button = QPushButton("Save")
+        self.save_button.clicked.connect(self.save)
+        self.flow_timeout = QDoubleSpinBox()
+        self.flow_timeout.setLocale(QLocale.c())
+        self.flow_timeout.setRange(1, 3600)
+        self.flow_timeout.setValue(600)
+        self.flow_timeout.setSuffix(" s")
+        self.flow_timeout.valueChanged.connect(self._timeout_changed)
+        header.addWidget(QLabel("Flow"))
+        header.addWidget(self.flow_select, 1)
+        header.addWidget(self.new_button)
+        header.addWidget(self.save_button)
+        header.addWidget(QLabel("Flow time limit"))
+        header.addWidget(self.flow_timeout)
+        layout.addLayout(header)
+
+        body = QHBoxLayout()
+        layout.addLayout(body, 1)
+
+        left = QVBoxLayout()
+        left.addWidget(QLabel("Steps"))
+        self.step_list = QListWidget()
+        self.step_list.currentRowChanged.connect(self._step_selected)
+        self.step_list.setIconSize(QSize(64, 40))
+        self.step_list.setMinimumWidth(260)
+        left.addWidget(self.step_list, 1)
+        moves = QHBoxLayout()
+        self.up_button = QPushButton("Up")
+        self.up_button.clicked.connect(lambda: self.move_step(self._selected(), -1))
+        self.down_button = QPushButton("Down")
+        self.down_button.clicked.connect(lambda: self.move_step(self._selected(), 1))
+        self.delete_button = QPushButton("Delete")
+        self.delete_button.clicked.connect(lambda: self.delete_step(self._selected()))
+        for button in (self.up_button, self.down_button, self.delete_button):
+            moves.addWidget(button)
+        left.addLayout(moves)
+        wait_row = QHBoxLayout()
+        self.wait_seconds = QDoubleSpinBox()
+        self.wait_seconds.setLocale(QLocale.c())
+        self.wait_seconds.setRange(0.1, 3600)
+        self.wait_seconds.setValue(1.0)
+        self.wait_seconds.setSuffix(" s")
+        self.wait_button = QPushButton("Add wait")
+        self.wait_button.clicked.connect(
+            lambda: self.add_wait(self.wait_seconds.value())
+        )
+        wait_row.addWidget(self.wait_seconds)
+        wait_row.addWidget(self.wait_button)
+        left.addLayout(wait_row)
+        body.addLayout(left)
+
+        right = QVBoxLayout()
+        image_row = QHBoxLayout()
+        self.open_button = QPushButton("Open image…")
+        self.open_button.clicked.connect(self._open_image)
+        self.capture_button = QPushButton("Capture from device")
+        self.capture_button.clicked.connect(self._capture)
+        self.target_width = QSpinBox()
+        self.target_height = QSpinBox()
+        for spin in (self.target_width, self.target_height):
+            spin.setLocale(QLocale.c())
+            spin.setRange(0, 10000)
+            spin.setSpecialValueText("—")
+        self.device_size_button = QPushButton("Use device size")
+        self.device_size_button.clicked.connect(self._fetch_device_size)
+        image_row.addWidget(self.open_button)
+        image_row.addWidget(self.capture_button)
+        image_row.addStretch()
+        image_row.addWidget(QLabel("Device size"))
+        image_row.addWidget(self.target_width)
+        image_row.addWidget(QLabel("×"))
+        image_row.addWidget(self.target_height)
+        image_row.addWidget(self.device_size_button)
+        right.addLayout(image_row)
+        self.image_area = QVBoxLayout()
+        self.image_placeholder = QLabel(
+            "Open a screenshot or capture the device screen."
+        )
+        self.image_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_placeholder.setMinimumSize(440, 260)
+        self.image_area.addWidget(self.image_placeholder)
+        right.addLayout(self.image_area, 1)
+
+        form = QFormLayout()
+        modes = QHBoxLayout()
+        self.mode_image = QRadioButton("Find image, tap it")
+        self.mode_point = QRadioButton("Tap box centre")
+        self.mode_image.setChecked(True)
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.addButton(self.mode_image)
+        self.mode_group.addButton(self.mode_point)
+        modes.addWidget(self.mode_image)
+        modes.addWidget(self.mode_point)
+        form.addRow("Tap mode", modes)
+        self.check_other = QCheckBox("Check a different area before tapping")
+        form.addRow("Screen check", self.check_other)
+        self.has_next = QCheckBox("Wait for a next-screen area after tapping")
+        form.addRow("Next screen", self.has_next)
+        self.draw_role = QComboBox()
+        for role, label in ROLE_LABELS.items():
+            self.draw_role.addItem(label, role)
+        form.addRow("Box being drawn", self.draw_role)
+        self.step_timeout = QDoubleSpinBox()
+        self.step_timeout.setLocale(QLocale.c())
+        self.step_timeout.setRange(0.5, 3600)
+        self.step_timeout.setValue(30)
+        self.step_timeout.setSuffix(" s")
+        form.addRow("Wait up to", self.step_timeout)
+        self.threshold = QDoubleSpinBox()
+        self.threshold.setLocale(QLocale.c())
+        self.threshold.setRange(0.8, 1.0)
+        self.threshold.setSingleStep(0.01)
+        self.threshold.setValue(0.8)
+        form.addRow("Match threshold", self.threshold)
+        right.addLayout(form)
+        step_buttons = QHBoxLayout()
+        self.add_button = QPushButton("Add step")
+        self.add_button.clicked.connect(self.add_step)
+        self.update_button = QPushButton("Update selected step")
+        self.update_button.clicked.connect(self.update_step)
+        step_buttons.addWidget(self.add_button)
+        step_buttons.addWidget(self.update_button)
+        right.addLayout(step_buttons)
+        body.addLayout(right, 1)
+
+        self.run_bar = QHBoxLayout()
+        layout.addLayout(self.run_bar)
+        self.status = QLabel("Create a new flow or select one to edit.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.edit_controls = [
+            self.flow_select,
+            self.new_button,
+            self.save_button,
+            self.flow_timeout,
+            self.step_list,
+            self.up_button,
+            self.down_button,
+            self.delete_button,
+            self.wait_seconds,
+            self.wait_button,
+            self.open_button,
+            self.capture_button,
+            self.target_width,
+            self.target_height,
+            self.device_size_button,
+            self.add_button,
+            self.update_button,
+        ]
+
+    # ----- flows ----------------------------------------------------------------
+
+    def refresh(self) -> None:
+        current = self.entry_path
+        self.flow_select.clear()
+        self.flow_select.addItem("Select a flow…", None)
+        try:
+            entries = [e for e in self.workflows.list() if e.workflow and not e.builtin]
+        except OSError as exc:
+            self.status.setText(f"Cannot read workflows: {exc}")
+            return
+        for entry in entries:
+            self.flow_select.addItem(
+                f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
+            )
+        if current is not None:
+            index = self.flow_select.findData(str(current))
+            if index >= 0:
+                self.flow_select.setCurrentIndex(index)
+
+    def _flow_selected(self, index: int) -> None:
+        path = self.flow_select.itemData(index)
+        if path and Path(path) != self.entry_path:
+            self.open_flow(Path(path))
+            if self.entry_path != Path(path):
+                self._restore_flow_selection()
+
+    def _restore_flow_selection(self) -> None:
+        index = (
+            self.flow_select.findData(str(self.entry_path)) if self.entry_path else 0
+        )
+        self.flow_select.setCurrentIndex(max(index, 0))
+
+    def _ask_discard(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Discard changes?",
+            "This flow has unsaved changes. Discard them?",
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Discard
+
+    def _may_discard(self) -> bool:
+        return self.draft is None or not self.dirty or self.confirm_discard()
+
+    def _ask_new_flow(self) -> None:
+        flow_id, ok = QInputDialog.getText(
+            self, "New flow", "Flow ID (letters, digits, _ or -, up to 64):"
+        )
+        if not ok:
+            return
+        name, ok = QInputDialog.getText(self, "New flow", "Flow name:", text=flow_id)
+        if ok:
+            self.new_flow(flow_id.strip(), name.strip() or flow_id.strip())
+
+    def new_flow(self, flow_id: str, name: str) -> None:
+        if not re.fullmatch(FLOW_ID_PATTERN, flow_id):
+            self.status.setText("Flow ID must be 1–64 letters, digits, '_' or '-'.")
+            return
+        try:
+            taken = any(
+                e.workflow and e.workflow.id.casefold() == flow_id.casefold()
+                for e in self.workflows.list()
+            )
+        except OSError as exc:
+            self.status.setText(f"Cannot read workflows: {exc}")
+            return
+        if taken:
+            self.status.setText(f"A workflow with ID '{flow_id}' already exists.")
+            return
+        if not self._may_discard():
+            return
+        self.draft = FlowDraft(flow_id=flow_id, name=name or flow_id, items=[])
+        self.entry_path = None
+        self.expected = None
+        self.pending_images = {}
+        self.dirty = True
+        self.flow_timeout.setValue(self.draft.timeout)
+        self.flow_select.setCurrentIndex(0)
+        self._render_steps()
+        self.status.setText(f"New flow '{flow_id}'. Add steps, then Save.")
+
+    def open_flow(self, path: Path) -> None:
+        try:
+            expected = path.read_bytes()
+            workflow = self.workflows.read(path)
+        except (OSError, WorkflowStoreError) as exc:
+            self.status.setText(f"Cannot open flow: {exc}")
+            return
+        if not self._may_discard():
+            return
+        self.draft = from_workflow(workflow)
+        self.entry_path = path
+        self.expected = expected
+        self.pending_images = {}
+        self.dirty = False
+        self.flow_timeout.setValue(self.draft.timeout)
+        index = self.flow_select.findData(str(path))
+        if index >= 0:
+            self.flow_select.setCurrentIndex(index)
+        self._render_steps()
+        locked = sum(isinstance(i, LockedStep) for i in self.draft.items)
+        self.status.setText(
+            f"Opened '{workflow.id}'."
+            + (
+                f" {locked} step(s) not made here are kept as they are."
+                if locked
+                else ""
+            )
+        )
+
+    def _timeout_changed(self, value: float) -> None:
+        if self.draft is not None and self.draft.timeout != value:
+            self.draft.timeout = value
+            self.dirty = True
+
+    def save(self) -> bool:
+        if self.draft is None:
+            self.status.setText("Create or open a flow first.")
+            return False
+        if not self.draft.items:
+            self.status.setText("Add at least one step before saving.")
+            return False
+        try:
+            entry = save_flow(
+                self.draft,
+                self.pending_images,
+                self.workflows,
+                self.templates,
+                self.entry_path,
+                self.expected,
+            )
+        except FlowPartialSave as exc:
+            self._saved(exc.entry)
+            self.status.setText(str(exc))
+            return False
+        except FlowSaveError as exc:
+            self.status.setText(f"Not saved: {exc}")
+            return False
+        self._saved(entry)
+        self.status.setText(f"Saved '{self.draft.flow_id}'.")
+        logger.info("Flow %s saved from Flow Builder.", self.draft.flow_id)
+        return True
+
+    def _saved(self, entry) -> None:
+        self.entry_path = entry.path
+        try:
+            self.expected = entry.path.read_bytes()
+        except OSError:
+            self.expected = None
+        self.pending_images = {}
+        self.dirty = False
+        self.refresh()
+        self._render_steps()
+
+    # ----- images ---------------------------------------------------------------
+
+    def set_target_resolution(self, size: tuple[int, int] | None) -> None:
+        width, height = size or (0, 0)
+        self.target_width.setValue(width)
+        self.target_height.setValue(height)
+
+    def target_resolution(self) -> tuple[int, int] | None:
+        size = (self.target_width.value(), self.target_height.value())
+        return size if all(size) else None
+
+    def _open_image(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Open screenshot", "", "Images (*.png *.jpg *.jpeg *.bmp)"
+        )
+        if not name:
+            return
+        try:
+            data = Path(name).read_bytes()
+        except OSError as exc:
+            self.status.setText(f"Cannot read image: {exc}")
+            return
+        self.load_image_bytes(data)
+
+    def ask_game_area(
+        self, image: NDArray[np.uint8], target: tuple[int, int]
+    ) -> Rect | None:
+        dialog = NormalizeImageDialog(to_qimage(image), target, self)
+        if dialog.exec() and dialog.selected:
+            return dialog.selected
+        return None
+
+    def load_image_bytes(self, data: bytes) -> None:
+        target = self.target_resolution()
+        if target is None:
+            self.status.setText(
+                "Enter the device resolution (or press Use device size) before opening an image."
+            )
+            return
+        try:
+            image = decode_image(data)
+        except MatchError as exc:
+            self.status.setText(str(exc))
+            return
+        size = (image.shape[1], image.shape[0])
+        mode = normalization_mode(size, target)
+        notes = []
+        if mode == "scale":
+            image = resize_to(image, target)
+            notes.append(
+                f"Image scaled from {size[0]} × {size[1]} to {target[0]} × {target[1]}."
+            )
+        elif mode == "crop":
+            area = self.ask_game_area(image, target)
+            if area is None:
+                self.status.setText("Image not loaded: no game area selected.")
+                return
+            image = resize_to(crop(image, area), target)
+            notes.append(f"Game area cropped and scaled to {target[0]} × {target[1]}.")
+        if is_lossy(data):
+            notes.append("JPG images may match less reliably than PNG.")
+        try:
+            write_target_resolution(self.settings_path, target)
+        except OSError:
+            logger.warning("Could not remember the target resolution.")
+        self._show_image(image)
+        self.status.setText(
+            " ".join(notes) or "Image loaded. Drag a box around the tap area."
+        )
+
+    def load_capture(self, data: bytes) -> None:
+        try:
+            image = decode_image(data)
+        except MatchError as exc:
+            self.status.setText(str(exc))
+            return
+        self.set_target_resolution((image.shape[1], image.shape[0]))
+        self._show_image(image)
+        self.status.setText(
+            "Captured the device screen. Drag a box around the tap area."
+        )
+
+    def _show_image(self, image: NDArray[np.uint8]) -> None:
+        self.image = image
+        self.boxes = {}
+        self.box_items = {}
+        if self.view is not None:
+            self.image_area.removeWidget(self.view)
+            self.view.deleteLater()
+        self.image_placeholder.hide()
+        self.view = CropView(to_qimage(image))
+        self.view.selection_item.setVisible(False)
+        self.view.selection.connect(
+            lambda rect: self.set_box(
+                self.draw_role.currentData(),
+                (rect.x(), rect.y(), rect.width(), rect.height()),
+            )
+        )
+        self.image_area.addWidget(self.view, 1)
+
+    def _device_serial(self) -> str | None:
+        return self.devices.device_list.currentData()
+
+    def _adb_call(self, operation, on_success) -> None:
+        serial = self._device_serial()
+        if not serial:
+            self.status.setText("Select an online device on Devices first.")
+            return
+        if self.busy or getattr(self.devices, "busy", False):
+            self.status.setText("Wait for the current device operation to finish.")
+            return
+        executable = self.devices.adb_path.text()
+        worker = AdbWorker(
+            lambda _worker: operation(AdbClient(executable), serial), self
+        )
+        worker.succeeded.connect(on_success)
+        worker.failed.connect(lambda message: self.status.setText(message))
+        worker.finished.connect(self._adb_finished)
+        self.adb_worker = worker
+        self.status.setText("Talking to the device…")
+        worker.start()
+
+    def _adb_finished(self) -> None:
+        self.adb_worker = None
+        if not self.busy:
+            self.idle.emit()
+
+    def _capture(self) -> None:
+        self._adb_call(lambda adb, serial: adb.screenshot(serial), self.load_capture)
+
+    def _fetch_device_size(self) -> None:
+        def done(size):
+            self.set_target_resolution(size)
+            self.status.setText(f"Device size: {size[0]} × {size[1]}.")
+
+        self._adb_call(lambda adb, serial: adb.resolution(serial), done)
+
+    # ----- boxes and steps ------------------------------------------------------
+
+    def set_box(self, role: str, rect: Rect) -> None:
+        self.boxes[role] = tuple(int(v) for v in rect)
+        if self.view is None:
+            return
+        item = self.box_items.get(role)
+        if item is None:
+            item = self.view.scene().addRect(
+                QRectF(), QPen(QColor(BOX_COLOURS.get(role, "#ffffff")), 2)
+            )
+            item.setZValue(2)
+            self.box_items[role] = item
+        item.setRect(QRectF(QRect(*self.boxes[role])))
+
+    def _crop_png(self, role: str) -> bytes:
+        rect = self.boxes.get(role)
+        if rect is None:
+            raise ValueError(f"Draw the {ROLE_LABELS[role].lower()} box first.")
+        validate_box(rect, (self.image.shape[1], self.image.shape[0]))
+        return encode_png(crop(self.image, rect))
+
+    def _build_step(self, number: int) -> tuple[VisualStep, dict[str, bytes]]:
+        if self.draft is None:
+            raise ValueError("Create or open a flow first.")
+        if self.image is None:
+            raise ValueError("Open a screenshot first.")
+        point_mode = self.mode_point.isChecked()
+        step = VisualStep(
+            number=number,
+            kind="tap_point" if point_mode else "tap_image",
+            timeout=self.step_timeout.value(),
+            threshold=round(self.threshold.value(), 2),
+            has_check=self.check_other.isChecked() and not point_mode,
+            has_next=self.has_next.isChecked(),
+        )
+        crops: dict[Role, bytes] = {}
+        target = self._crop_png("target")
+        if point_mode:
+            step.point = box_center(*self.boxes["target"])
+            crops["check"] = (
+                self._crop_png("check") if self.check_other.isChecked() else target
+            )
+        else:
+            crops["target"] = target
+            if step.has_check:
+                crops["check"] = self._crop_png("check")
+        if step.has_next:
+            crops["next"] = self._crop_png("next")
+        names = step_templates(self.draft.flow_id, step)
+        return step, {names[role]: data for role, data in crops.items()}
+
+    def add_step(self) -> None:
+        try:
+            number = next_number(self.draft) if self.draft else 0
+            step, images = self._build_step(number)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        self.draft.items.append(step)
+        self.pending_images.update(images)
+        self.dirty = True
+        self._render_steps(len(self.draft.items) - 1)
+        self.status.setText(f"Step {number:02d} added. Save to keep it.")
+
+    def update_step(self) -> None:
+        index = self._selected()
+        if self.draft is None or not 0 <= index < len(self.draft.items):
+            self.status.setText("Select a step to update.")
+            return
+        current = self.draft.items[index]
+        if not isinstance(current, VisualStep) or current.kind == "wait":
+            self.status.setText(
+                "Only tap steps made here can be updated from an image."
+            )
+            return
+        if not self.boxes:
+            current.timeout = self.step_timeout.value()
+            current.threshold = round(self.threshold.value(), 2)
+            self.dirty = True
+            self._render_steps(index)
+            self.status.setText(
+                f"Step {current.number:02d} settings updated; images kept. Save to keep it."
+            )
+            return
+        try:
+            step, images = self._build_step(current.number)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        prefix = f"{self.draft.flow_id}__s{current.number:02d}_"
+        self.pending_images = {
+            k: v for k, v in self.pending_images.items() if not k.startswith(prefix)
+        }
+        self.pending_images.update(images)
+        self.draft.items[index] = step
+        self.dirty = True
+        self._render_steps(index)
+        self.status.setText(f"Step {current.number:02d} updated. Save to keep it.")
+
+    def _step_selected(self, index: int) -> None:
+        if self.draft is None or not 0 <= index < len(self.draft.items):
+            return
+        item = self.draft.items[index]
+        if not isinstance(item, VisualStep):
+            return
+        if item.kind == "wait":
+            self.wait_seconds.setValue(item.seconds)
+            return
+        (self.mode_point if item.kind == "tap_point" else self.mode_image).setChecked(
+            True
+        )
+        self.check_other.setChecked(item.has_check)
+        self.has_next.setChecked(item.has_next)
+        self.step_timeout.setValue(item.timeout)
+        self.threshold.setValue(item.threshold)
+
+    def add_wait(self, seconds: float) -> None:
+        if self.draft is None:
+            self.status.setText("Create or open a flow first.")
+            return
+        try:
+            number = next_number(self.draft)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        self.draft.items.append(VisualStep(number=number, kind="wait", seconds=seconds))
+        self.dirty = True
+        self._render_steps(len(self.draft.items) - 1)
+
+    def move_step(self, index: int, delta: int) -> None:
+        if self.draft is None:
+            return
+        target = index + delta
+        items = self.draft.items
+        if 0 <= index < len(items) and 0 <= target < len(items):
+            items[index], items[target] = items[target], items[index]
+            self.dirty = True
+            self._render_steps(target)
+
+    def delete_step(self, index: int) -> None:
+        if self.draft is None or not 0 <= index < len(self.draft.items):
+            return
+        item = self.draft.items.pop(index)
+        if isinstance(item, VisualStep):
+            for name in step_templates(self.draft.flow_id, item).values():
+                self.pending_images.pop(name, None)
+        self.dirty = True
+        self._render_steps(min(index, len(self.draft.items) - 1))
+
+    def _selected(self) -> int:
+        return self.step_list.currentRow()
+
+    def _thumbnail(self, step: VisualStep) -> QIcon:
+        names = step_templates(self.draft.flow_id, step)
+        name = names.get("target") or names.get("check")
+        if name is None:
+            return QIcon()
+        if name in self.pending_images:
+            return QIcon(QPixmap.fromImage(QImage.fromData(self.pending_images[name])))
+        try:
+            for record in self.templates.list():
+                if record.name == name:
+                    return QIcon(str(record.path))
+        except OSError:
+            pass
+        return QIcon()
+
+    def _render_steps(self, select: int = -1) -> None:
+        self.step_list.clear()
+        if self.draft is None:
+            return
+        for item in self.draft.items:
+            if isinstance(item, LockedStep):
+                text = f"{item.data.get('id')} · {item.data.get('action')} (kept as is)"
+                row = QListWidgetItem(text)
+                row.setForeground(QColor("#8193a2"))
+            elif item.kind == "wait":
+                row = QListWidgetItem(f"{item.number:02d} · Wait {item.seconds:g} s")
+            else:
+                if item.kind == "tap_image":
+                    text = f"{item.number:02d} · Tap image"
+                else:
+                    text = (
+                        f"{item.number:02d} · Tap at {item.point[0]}, {item.point[1]}"
+                    )
+                if item.has_next:
+                    text += " → next screen"
+                row = QListWidgetItem(self._thumbnail(item), text)
+            self.step_list.addItem(row)
+        if select >= 0:
+            self.step_list.setCurrentRow(select)
+
+    # ----- running (live) -------------------------------------------------------
+
+    def _build_run_bar(self) -> None:
+        self.test_button = QPushButton("Test selected step")
+        self.test_button.clicked.connect(lambda: self.test_step(self._selected()))
+        self.run_button = QPushButton("Run flow")
+        self.run_button.setObjectName("primaryButton")
+        self.run_button.clicked.connect(self.run_flow)
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.setEnabled(False)
+        self.stop_button.clicked.connect(self.stop)
+        self.elapsed = QLabel("")
+        self.diagnostic_button = QPushButton("View failure image")
+        self.diagnostic_button.setEnabled(False)
+        self.diagnostic_button.clicked.connect(self._view_diagnostic)
+        for widget in (self.test_button, self.run_button, self.stop_button):
+            self.run_bar.addWidget(widget)
+        self.run_bar.addWidget(self.elapsed, 1)
+        self.run_bar.addWidget(self.diagnostic_button)
+        self.edit_controls += [self.test_button, self.run_button]
+        self.timer = QTimer(self)
+        self.timer.setInterval(200)
+        self.timer.timeout.connect(self._tick)
+
+    @property
+    def busy(self) -> bool:
+        return self.run_worker is not None or (
+            self.adb_worker is not None and self.adb_worker.isRunning()
+        )
+
+    def cancel(self) -> None:
+        self.stop()
+        if self.adb_worker is not None:
+            self.adb_worker.requestInterruption()
+
+    def _ask_live(self, serial: str) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Send real taps?")
+        box.setText(
+            f"This sends real taps to {serial}. Make sure the game is on the "
+            "expected screen. The flow stops if a screen check fails."
+        )
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def _can_start(self) -> str | None:
+        if self.busy:
+            return None
+        serial = self._device_serial()
+        if not serial:
+            self.status.setText("Select an online device on Devices first.")
+            return None
+        if getattr(self.devices, "busy", False) or self.is_other_busy():
+            self.status.setText("Another device operation or run is in progress.")
+            return None
+        return serial
+
+    def _confirmed(self, serial: str) -> bool:
+        if serial in self.confirmed_serials:
+            return True
+        if not self.confirm_live(serial):
+            self.status.setText("Run cancelled. No input was sent.")
+            return False
+        self.confirmed_serials.add(serial)
+        return True
+
+    def _adapter(self, paths: dict[str, Path]):
+        _, multi_scale = self.preferences()
+        executable = self.devices.adb_path.text()
+        if self.adapter_factory:
+            return self.adapter_factory(executable, paths)
+        return AdbVisionDevice(AdbClient(executable), paths, multi_scale=multi_scale)
+
+    def run_flow(self) -> None:
+        serial = self._can_start()
+        if serial is None or self.draft is None:
+            if self.draft is None:
+                self.status.setText("Create or open a flow first.")
+            return
+        if (self.dirty or self.entry_path is None) and not self.save():
+            return
+        try:
+            root = self.workflows.read(self.entry_path)
+            flows: dict[str, Workflow] = {}
+            for entry in self.workflows.list():
+                if entry.workflow:
+                    if entry.workflow.id in flows:
+                        raise DryRunError(f"Duplicate workflow ID: {entry.workflow.id}")
+                    flows[entry.workflow.id] = entry.workflow
+            paths, children = prepare_dry_run(root, flows, self.templates.list())
+        except (DryRunError, WorkflowStoreError, OSError, ValueError) as exc:
+            self.status.setText(f"Cannot run: {exc}")
+            return
+        if not self._confirmed(serial):
+            return
+        self._start(root, serial, paths, children, cleanup=None, label="Flow")
+
+    def test_step(self, index: int) -> None:
+        if self.draft is None or not 0 <= index < len(self.draft.items):
+            self.status.setText("Select a step to test.")
+            return
+        item = self.draft.items[index]
+        if not isinstance(item, VisualStep):
+            self.status.setText("Steps not made here cannot be tested on their own.")
+            return
+        serial = self._can_start()
+        if serial is None:
+            return
+        try:
+            workflow = Workflow.model_validate(
+                {
+                    "id": f"{self.draft.flow_id}__test",
+                    "name": "Test step",
+                    "timeout": float(self.draft.timeout),
+                    "steps": step_data(self.draft.flow_id, item),
+                }
+            )
+        except ValueError as exc:
+            self.status.setText(f"Cannot test: {exc}")
+            return
+        names = set(step_templates(self.draft.flow_id, item).values())
+        pending = {n: d for n, d in self.pending_images.items() if n in names}
+        try:
+            saved = {
+                t.name: t.path
+                for t in self.templates.list()
+                if t.name in names - pending.keys() and t.category == self.draft.flow_id
+            }
+        except OSError as exc:
+            self.status.setText(f"Cannot read templates: {exc}")
+            return
+        missing = names - pending.keys() - saved.keys()
+        if missing:
+            self.status.setText(f"Missing image for {', '.join(sorted(missing))}.")
+            return
+        if not self._confirmed(serial):
+            return
+        try:
+            temporary = write_temp_templates(pending, self.temp_directory)
+        except OSError as exc:
+            self.status.setText(f"Cannot prepare test images: {exc}")
+            return
+        self._start(
+            workflow,
+            serial,
+            {**saved, **temporary},
+            {},
+            cleanup=lambda: remove_temp_templates(temporary),
+            label=f"Step {item.number:02d}",
+        )
+
+    def _start(self, workflow, serial, paths, children, *, cleanup, label) -> None:
+        try:
+            adapter = self._adapter(paths)
+            poll_interval, _ = self.preferences()
+        except (OSError, ValueError) as exc:
+            if cleanup:
+                cleanup()
+            self.status.setText(f"Cannot run: {exc}")
+            return
+        self.diagnostic_record = None
+        self.diagnostic_button.setEnabled(False)
+        self.last_outcome = ""
+        worker = FlowRunWorker(
+            adapter,
+            workflow,
+            serial,
+            children,
+            self,
+            poll_interval=poll_interval,
+            cleanup=cleanup,
+        )
+        worker.progress.connect(self._progress)
+        worker.outcome.connect(self._outcome)
+        worker.diagnostic.connect(self._save_diagnostic)
+        worker.finished.connect(self._finished)
+        self.run_worker = worker
+        self.run_label = label
+        for widget in self.edit_controls:
+            widget.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.devices.setEnabled(False)
+        self.running_changed.emit(True)
+        self.started = time.monotonic()
+        self.status.setText(f"{label} running on {serial}. Real taps are sent.")
+        logger.info("Live run started: %s on %s", workflow.id, serial)
+        self.timer.start()
+        worker.start()
+
+    def stop(self) -> None:
+        if self.run_worker is not None:
+            self.run_worker.runner.stop()
+            self.stop_button.setEnabled(False)
+            self.status.setText("Stopping after the current operation…")
+
+    def _tick(self) -> None:
+        self.elapsed.setText(f"{time.monotonic() - self.started:.1f} s")
+
+    def _progress(self, step_id: str, action: str, count: int) -> None:
+        self.status.setText(f"{self.run_label}: step {step_id} ({action}) · #{count}")
+
+    def _outcome(self, state: str, message: str) -> None:
+        self.last_outcome = state
+        self.status.setText(message)
+        if state == "failed":
+            logger.warning("Live run failed: %s", message)
+        else:
+            logger.info("Live run %s: %s", state, message)
+
+    def _save_diagnostic(self, data: bytes, step_id: str, reason: str) -> None:
+        try:
+            record = DiagnosticRecord.from_png(
+                data, None, step_id=step_id, reason=reason
+            )
+        except ValueError:
+            logger.warning("Diagnostic screenshot was invalid.")
+            return
+        try:
+            self.diagnostics_directory.mkdir(parents=True, exist_ok=True)
+            path = self.diagnostics_directory / f"{uuid4().hex}.png"
+            with path.open("xb") as handle:
+                handle.write(data)
+            record = replace(record, path=path)
+        except OSError:
+            logger.warning("Could not save diagnostic screenshot.")
+        self.diagnostic_record = record
+        self.diagnostic_button.setEnabled(True)
+
+    def _view_diagnostic(self) -> None:
+        if self.diagnostic_record:
+            DiagnosticViewer(self.diagnostic_record, self).exec()
+
+    def _finished(self) -> None:
+        self.timer.stop()
+        self._tick()
+        worker, self.run_worker = self.run_worker, None
+        if worker is not None:
+            worker.deleteLater()
+        for widget in self.edit_controls:
+            widget.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        self.devices.setEnabled(True)
+        self.running_changed.emit(False)
+        if not self.busy:
+            self.idle.emit()
+
+
+class FlowRunWorker(QThread):
+    progress = Signal(str, str, int)
+    outcome = Signal(str, str)
+    diagnostic = Signal(bytes, str, str)
+
+    def __init__(
+        self,
+        adapter,
+        workflow: Workflow,
+        serial: str,
+        children: dict[str, Workflow],
+        parent=None,
+        *,
+        poll_interval: float = 0.25,
+        cleanup: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.workflow, self.serial = workflow, serial
+        self.cleanup = cleanup
+        self.current_step_id = ""
+        self.runner = WorkflowRunner(
+            adapter, children, on_step=self._step_started, poll_interval=poll_interval
+        )
+
+    def _step_started(self, step_id: str, action: str, count: int) -> None:
+        self.current_step_id = step_id
+        self.progress.emit(step_id, action, count)
+
+    def run(self) -> None:
+        try:
+            self.runner.run(self.workflow, self.serial, dry_run=False)
+        except WorkflowStopped:
+            self.outcome.emit("stopped", "Stopped. No further input was sent.")
+        except Exception as exc:  # noqa: BLE001 - report worker errors without crashing Qt
+            if self.runner.last_diagnostic:
+                self.diagnostic.emit(
+                    self.runner.last_diagnostic, self.current_step_id, str(exc)
+                )
+            self.outcome.emit("failed", f"Stopped on failure: {exc}")
+        else:
+            self.outcome.emit("completed", "Completed.")
+        finally:
+            if self.cleanup is not None:
+                self.cleanup()
