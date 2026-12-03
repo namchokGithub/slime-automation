@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.ui.pages.devices import AdbWorker
+from slime_automation.ui.widgets.notifications import notify
 from slime_automation.ui.widgets.retry_comparison import RetryComparison
 from slime_automation.ui.widgets.template_library import TemplateLibrary
 from slime_automation.vision.matching import (
@@ -272,7 +273,12 @@ class VisionPage(QWidget):
             return
         values = [field.text().strip() for field in self.roi_fields]
         if any(values) and not all(values):
-            self.status.setText("Enter all four ROI values or leave them all blank.")
+            notify(
+                self,
+                "Enter all four ROI values or leave them all blank.",
+                "warning",
+                status=self.status,
+            )
             return
         roi = tuple(map(int, values)) if all(values) else None
         screenshot, paths = self.screenshot, tuple(self.paths)
@@ -315,13 +321,17 @@ class VisionPage(QWidget):
                     )
                 )
             else:
-                self.status.setText("No matches met the threshold.")
+                notify(
+                    self, "No matches met the threshold.", "info", status=self.status
+                )
 
         self.worker = AdbWorker(operation, self)
         self.worker.succeeded.connect(show)
         self.worker.failed.connect(
             lambda error: (
-                self.status.setText(error) if generation == self.generation else None
+                notify(self, error, "error", status=self.status)
+                if generation == self.generation
+                else None
             )
         )
         self.worker.finished.connect(self._finished)

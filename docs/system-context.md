@@ -6,7 +6,7 @@ Reviewed on 2026-12-03 against commit `7cafa09`. This is a source and documentat
 
 Slime Automation is a local desktop application targeting Windows 11 and BlueStacks 5 for SLIME: ISEKAI Memories. It uses ADB and image matching without modifying game files or memory. Requirements and intended roadmap are in [Overview.md](../Overview.md).
 
-The repository implements tools for preparing, editing, and observing workflows. The Dashboard runs dry runs only. The engine API can execute live tap/swipe actions, but no playable, verified Predator Battle workflow or live GUI execution is provided. Predator observation files are read-only detection prototypes, not a complete quest sequence.
+The repository implements tools for preparing, editing, and observing workflows. The Dashboard runs dry runs only. Since 2026-12-03, Flow Builder builds workflows from screenshots and runs them live by user decision; no playable, verified Predator Battle workflow is provided. Predator observation files are read-only detection prototypes, not a complete quest sequence.
 
 ## Implemented components
 
@@ -21,6 +21,7 @@ The repository implements tools for preparing, editing, and observing workflows.
 | Dashboard | Dry-run preflight, progress, detection events, controls, failure-image preview | `src/slime_automation/engine/dryrun.py`, `src/slime_automation/ui/pages/dashboard.py` |
 | Teach Mode | Build template-based detect, wait-for, and guarded tap-template steps | `src/slime_automation/engine/teach.py`, `src/slime_automation/ui/pages/teach.py` |
 | Retry observation | Classify available, exhausted, ambiguous, or unknown using one captured frame; no input | `src/slime_automation/engine/retry_observe.py`, `src/slime_automation/engine/retry_state.py` |
+| Flow Builder | Screenshot normalization, box-to-step conversion, flow save, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/ui/pages/flow_builder.py` |
 | Predator observations | Nine detection-only screen observations with a CLI entry point | `src/slime_automation/engine/observe.py`, `workflows/predator_observe/` |
 
 Supported workflow actions are `tap`, `tap_template`, `swipe`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. See [workflows.md](workflows.md) and [predator-observe.md](predator-observe.md) for behavior and limitations.
@@ -55,7 +56,7 @@ Existing tests cover ADB mocks, vision, models, execution, stores, UI pages, dia
 
 Predator observations do not transition between screens. A verified sequence covering quest entry, team selection, Auto Battle, results, Retry, and completion remains missing. The documentation states that the source screenshots are not included. Retry markers and thresholds need validation against available, exhausted, unrelated, and visually ambiguous screens before they drive actions.
 
-Unknown or ambiguous classification should remain a stopping condition for any future live flow. Existing image guards do not determine whether arbitrary coordinates would purchase items or refill resources; game-specific restrictions need verification before enabling live GUI execution.
+Unknown or ambiguous classification should remain a stopping condition for any future live flow. Existing image guards do not determine whether arbitrary coordinates would purchase items or refill resources; live GUI execution from Flow Builder is enabled by user decision, so the user is responsible for flows that could spend resources, and game-specific restrictions remain unverified.
 
 ### Threshold consistency
 
@@ -78,6 +79,6 @@ The README opening still says automation is not implemented, while later section
 3. Collect labeled Predator screenshots, including negative examples, and evaluate marker thresholds and cross-matches.
 4. Verify individual screen transitions and stopping rules before assembling a complete Predator workflow.
 5. Profile detection and cancellation latency; optimize only measured bottlenecks while preserving state freshness.
-6. Consider live GUI execution only after the workflow, Retry policy, and resource-spending restrictions are verified.
+6. Live GUI execution is available from Flow Builder (user decision, 2026-12-03); verify each flow, the Retry policy, and resource-spending behavior before relying on it unattended.
 
 This sequence does not authorize code changes, dependency installation, new tests, or live device actions. Follow [AGENTS.md](../AGENTS.md) for scope approval and testing rules when selecting the next task.

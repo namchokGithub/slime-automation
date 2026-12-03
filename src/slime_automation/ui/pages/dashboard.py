@@ -31,6 +31,7 @@ from slime_automation.engine.runner import (
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
 from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
+from slime_automation.ui.widgets.notifications import notify
 
 logger = logging.getLogger("slime_automation.dashboard")
 
@@ -245,7 +246,7 @@ class DashboardPage(QWidget):
             if index >= 0:
                 self.workflow_select.setCurrentIndex(index)
         except OSError as exc:
-            self.status.setText(f"Cannot read workflows: {exc}")
+            notify(self, f"Cannot read workflows: {exc}", "error", status=self.status)
 
     def _controls(self, running, paused=False):
         self.start_button.setEnabled(not running)
@@ -260,18 +261,28 @@ class DashboardPage(QWidget):
         if self.busy:
             return
         if self.devices.busy:
-            self.status.setText("Wait for the current device operation to finish.")
+            notify(
+                self,
+                "Wait for the current device operation to finish.",
+                "warning",
+                status=self.status,
+            )
             return
         self._reset_results()
         serial = self.devices.device_list.currentData()
         if not serial:
-            self.status.setText("Select an online device on Devices first.")
+            notify(
+                self,
+                "Select an online device on Devices first.",
+                "warning",
+                status=self.status,
+            )
             return
         try:
             records = self.templates.list()
             _, multi_scale = self.preferences()
         except (OSError, ValueError) as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         executable = self.devices.adb_path.text()
         self.worker = RetryCheckWorker(
@@ -293,14 +304,22 @@ class DashboardPage(QWidget):
         if self.busy:
             return
         if self.devices.busy:
-            self.status.setText("Wait for the current device operation to finish.")
+            notify(
+                self,
+                "Wait for the current device operation to finish.",
+                "warning",
+                status=self.status,
+            )
             return
         self._reset_results()
         serial = self.devices.device_list.currentData()
         selected = self.workflow_select.currentData()
         if not serial or not selected:
-            self.status.setText(
-                "Select an online device on Devices and a workflow here."
+            notify(
+                self,
+                "Select an online device on Devices and a workflow here.",
+                "warning",
+                status=self.status,
             )
             return
         try:
@@ -324,7 +343,7 @@ class DashboardPage(QWidget):
                 )
             )
         except (DryRunError, WorkflowStoreError, OSError, ValueError) as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             logger.warning("Dry run preflight failed: %s", exc)
             return
         self.worker = DryRunWorker(
@@ -371,9 +390,8 @@ class DashboardPage(QWidget):
         self.diagnostic_changed.emit(None)
 
     def _outcome(self, state, message):
-        self.status.setText(message)
         if state == "failed":
-            logger.warning("%s", message)
+            notify(self, message, "error", status=self.status)
             if (
                 isinstance(self.worker, DryRunWorker)
                 and self.diagnostic_record is None
@@ -383,8 +401,10 @@ class DashboardPage(QWidget):
                 self.diagnostic_label.setText(
                     "No diagnostic screenshot was available for this failure."
                 )
+        elif state == "stopped":
+            notify(self, message, "info", status=self.status)
         else:
-            logger.info("%s", message)
+            notify(self, message, "success", status=self.status)
 
     def _save_diagnostic(
         self, data: bytes, step_id: str = "", reason: str = ""

@@ -69,3 +69,23 @@ def test_teach_wait_for_uses_saved_defaults(tmp_path, monkeypatch):
     assert updated.steps[0].id == "first"
     page.close()
     app.processEvents()
+
+
+def test_teach_notifies_warning_when_nothing_selected(tmp_path):
+    from slime_automation.ui.widgets.notifications import NotificationHost
+
+    app = QApplication.instance() or QApplication([])
+    ws = WorkflowStore(tmp_path / "flows", tmp_path / "builtin")
+
+    class Templates:
+        def list(self):
+            return []
+
+    page = TeachPage(ws, Templates())
+    host = NotificationHost(page)
+    page.add_step()
+    bars = host.bars()
+    assert [bar.level for bar in bars] == ["warning"]
+    assert bars[0].text == page.status.text()
+    page.close()
+    app.processEvents()

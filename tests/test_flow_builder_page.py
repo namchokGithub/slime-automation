@@ -1,0 +1,313 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import cv2
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from slime_automation.storage.templates import TemplateStore
+from slime_automation.storage.workflows import WorkflowStore
+from slime_automation.ui.pages.flow_builder import FlowBuilderPage
+from slime_automation.ui.widgets.notifications import NotificationHost
+
+
+class DevicePage:
+    class Control:
+        def __init__(self, value=None):
+            self.value = value
+
+        def setEnabled(self, value):
+            self.enabled = value
+
+        def currentData(self):
+            return self.value
+
+        def text(self):
+            return "adb"
+
+    def __init__(self, serial=None):
+        self.device_list = self.Control(serial)
+        self.adb_path = self.Control()
+        self.enabled = True
+
+    def setEnabled(self, value):
+        self.enabled = value
+
+    @property
+    def busy(self):
+        return False
+
+
+def png(width, height, value=60):
+    image = np.full((height, width, 3), value, np.uint8)
+    cv2.rectangle(image, (100, 100), (140, 130), (255, 255, 255), -1)
+    return cv2.imencode(".png", image)[1].tobytes()
+
+
+@pytest.fixture
+def page(tmp_path):
+    QApplication.instance() or QApplication([])
+    builtin = tmp_path / "builtin"
+    builtin.mkdir()
+    widget = FlowBuilderPage(
+        DevicePage(),
+        WorkflowStore(tmp_path / "workflows", builtin),
+        TemplateStore(tmp_path / "templates"),
+        settings_path=tmp_path / "preferences.json",
+    )
+    widget.set_target_resolution((1280, 720))
+    yield widget
+    widget.deleteLater()
+
+
+def saved_steps(page):
+    return [
+        step.model_dump(mode="json")
+        for step in page.workflows.read(page.entry_path).steps
+    ]
+
+
+def add_image_step(page, rect=(100, 100, 40, 30)):
+    page.mode_point.setChecked(False)
+    page.mode_image.setChecked(True)
+    page.set_box("target", rect)
+    page.add_step()
+
+
+def test_add_tap_image_step_and_save(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    assert page.save() is True
+    assert [s["id"] for s in saved_steps(page)] == ["s01_wait", "s01_tap"]
+    (template,) = page.templates.list()
+    assert template.name == "daily__s01_target"
+    assert cv2.imread(str(template.path)).shape == (30, 40, 3)
+
+
+def test_tap_point_centre(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    page.mode_point.setChecked(True)
+    page.set_box("target", (100, 100, 41, 31))
+    page.add_step()
+    assert page.save()
+    tap = saved_steps(page)[1]
+    assert (tap["action"], tap["x"], tap["y"]) == ("tap", 120, 115)
+    assert tap["expected_state"] == "daily__s01_check"
+
+
+def test_scale_on_load(page):
+    page.load_image_bytes(png(1920, 1080))
+    assert page.image.shape == (720, 1280, 3)
+    assert "scaled" in page.status.text().lower()
+
+
+def test_crop_required_on_mismatched_aspect(page):
+    page.ask_game_area = lambda image, target: (8, 31, 1280, 720)
+    page.load_image_bytes(png(1296, 759))
+    assert page.image.shape == (720, 1280, 3)
+
+
+def test_crop_cancelled_keeps_no_image(page):
+    page.ask_game_area = lambda image, target: None
+    page.load_image_bytes(png(1296, 759))
+    assert page.image is None
+
+
+def test_reject_tiny_box(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    page.set_box("target", (0, 0, 1, 1))
+    page.add_step()
+    assert page.draft.items == []
+    assert "2 × 2" in page.status.text()
+
+
+def test_reorder_and_delete(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    for _ in range(3):
+        add_image_step(page)
+    page.move_step(2, -1)
+    page.delete_step(0)
+    assert page.save()
+    assert [s["id"] for s in saved_steps(page)] == [
+        "s03_wait",
+        "s03_tap",
+        "s02_wait",
+        "s02_tap",
+    ]
+
+
+def test_wait_step(page):
+    page.new_flow("daily", "Daily")
+    page.add_wait(2.5)
+    assert page.save()
+    assert saved_steps(page) == [
+        {"id": "s01_delay", "name": "", "action": "wait", "seconds": 2.5}
+    ]
+
+
+def test_locked_steps_survive_edit(page, tmp_path):
+    entry = page.workflows.create(
+        {
+            "id": "legacy",
+            "name": "Legacy",
+            "steps": [
+                {
+                    "id": "repeat",
+                    "action": "loop",
+                    "count": 2,
+                    "steps": [{"id": "inner", "action": "wait", "seconds": 1.0}],
+                }
+            ],
+        }
+    )
+    page.refresh()
+    page.open_flow(entry.path)
+    page.load_image_bytes(png(1280, 720))
+    add_image_step(page)
+    assert page.save()
+    steps = saved_steps(page)
+    assert steps[0]["action"] == "loop"
+    assert [s["id"] for s in steps[1:]] == ["s01_wait", "s01_tap"]
+
+
+def test_new_flow_rejects_bad_id(page):
+    page.new_flow("a b", "Bad")
+    assert page.draft is None
+    assert "Flow ID" in page.status.text()
+
+
+def test_jpg_notice(page):
+    image = np.full((720, 1280, 3), 60, np.uint8)
+    page.load_image_bytes(cv2.imencode(".jpg", image)[1].tobytes())
+    assert "JPG" in page.status.text()
+
+
+def test_missing_target_resolution_blocks_load(page):
+    page.set_target_resolution(None)
+    page.load_image_bytes(png(1280, 720))
+    assert page.image is None
+    assert "resolution" in page.status.text().lower()
+
+
+def test_partial_save_updates_state(page, monkeypatch):
+    from slime_automation.storage.templates import TemplateError
+
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    assert page.save()
+
+    def locked(*args):
+        raise TemplateError("file is locked")
+
+    monkeypatch.setattr(page.templates, "replace_image", locked)
+    page.step_list.setCurrentRow(0)
+    page.step_timeout.setValue(20)
+    page.set_box("target", (100, 100, 40, 30))
+    page.update_step()
+    assert page.save() is False
+    assert "could not be updated" in page.status.text()
+    assert page.expected == page.entry_path.read_bytes()
+    monkeypatch.undo()
+    page.add_wait(1.0)
+    assert page.save() is True
+
+
+def test_switching_flow_asks_before_discarding(page):
+    asked = []
+    page.confirm_discard = lambda: asked.append(True) or False
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    page.new_flow("other", "Other")
+    assert asked == [True]
+    assert page.draft.flow_id == "daily"
+    page.confirm_discard = lambda: True
+    page.new_flow("other", "Other")
+    assert page.draft.flow_id == "other"
+
+
+def test_new_flow_id_taken_is_case_insensitive(page):
+    page.new_flow("daily", "Daily")
+    page.add_wait(1.0)
+    assert page.save()
+    page.new_flow("DAILY", "Again")
+    assert page.draft.flow_id == "daily"
+    assert "already exists" in page.status.text()
+
+
+def test_select_step_loads_settings_and_updates_without_image(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    page.step_timeout.setValue(12)
+    page.threshold.setValue(0.9)
+    add_image_step(page)
+    assert page.save()
+    page.step_timeout.setValue(30)
+    page.threshold.setValue(0.8)
+    page.step_list.setCurrentRow(0)
+    assert page.step_timeout.value() == 12
+    assert page.threshold.value() == pytest.approx(0.9)
+    page.boxes = {}
+    page.step_timeout.setValue(45)
+    page.update_step()
+    assert page.save()
+    assert saved_steps(page)[1]["timeout"] == 45
+
+
+def test_blocked_action_notifies_warning(page):
+    page.devices.device_list.value = "test-serial"
+    host = NotificationHost(page)
+    page.run_flow()
+    assert [(b.level, b.text) for b in host.bars()] == [
+        ("warning", "Create or open a flow first.")
+    ]
+
+
+def test_save_notifies_success(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    host = NotificationHost(page)
+    assert page.save() is True
+    assert [b.level for b in host.bars()] == ["success"]
+
+
+def test_tiny_box_notifies_warning(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    host = NotificationHost(page)
+    page.set_box("target", (0, 0, 1, 1))
+    page.add_step()
+    assert [b.level for b in host.bars()] == ["warning"]
+
+
+def test_run_without_flow_or_device_warns_once(page):
+    host = NotificationHost(page)
+    page.run_flow()
+    assert [(b.level, b.text) for b in host.bars()] == [
+        ("warning", "Create or open a flow first.")
+    ]
+
+
+def test_run_while_busy_warns(page):
+    page.devices.device_list.value = "test-serial"
+    page.new_flow("daily", "Daily")
+    page.add_wait(1.0)
+    host = NotificationHost(page)
+
+    class Busy:
+        def isRunning(self):
+            return True
+
+    page.adb_worker = Busy()
+    page.run_flow()
+    page.adb_worker = None
+    assert [b.level for b in host.bars()] == ["warning"]
+    assert "finish" in host.bars()[0].text
