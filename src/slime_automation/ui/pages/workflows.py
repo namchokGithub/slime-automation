@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
 from slime_automation.ui.dialogs.step_order import StepOrderDialog
+from slime_automation.ui.widgets.notifications import notify
 
 
 class WorkflowsPage(QWidget):
@@ -147,6 +148,21 @@ class WorkflowsPage(QWidget):
         index = self.items.currentRow()
         return self.entries[index] if 0 <= index < len(self.entries) else None
 
+    def _pick(self, *, valid: bool = False, editable: bool = False):
+        """Selected entry, or None after warning why the action cannot run."""
+        entry = self.selected()
+        message = ""
+        if entry is None:
+            message = "Select a workflow first."
+        elif valid and not entry.workflow:
+            message = "This workflow file is invalid. Fix or delete it first."
+        elif editable and entry.builtin:
+            message = "Built-in workflows are read-only. Duplicate one to edit it."
+        if message:
+            notify(self, message, "warning", status=self.status)
+            return None
+        return entry
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.refresh()
@@ -174,20 +190,33 @@ class WorkflowsPage(QWidget):
             )
 
     def validate_selected(self) -> None:
-        entry = self.selected()
-        if not entry:
+        entry = self._pick()
+        if entry is None:
             return
         path = entry.path
         self.refresh(selected=path)
         current = self.selected()
         if current and current.workflow:
-            self.status.setText(
-                "Structure is valid. Referenced templates and sub-workflows are not checked."
+            notify(
+                self,
+                "Structure is valid. Referenced templates and sub-workflows are not checked.",
+                "success",
+                status=self.status,
             )
         elif current:
-            self.status.setText("Validation failed. See details below the list.")
+            notify(
+                self,
+                "Validation failed. See details below the list.",
+                "error",
+                status=self.status,
+            )
         else:
-            self.status.setText("Workflow file is no longer available.")
+            notify(
+                self,
+                "Workflow file is no longer available.",
+                "warning",
+                status=self.status,
+            )
 
     def import_workflow(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(
@@ -198,16 +227,19 @@ class WorkflowsPage(QWidget):
         try:
             entry = self.store.import_file(Path(filename))
         except WorkflowStoreError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         self.refresh(selected=entry.path)
-        self.status.setText(
-            "Workflow imported. Structure is valid; references have not been checked."
+        notify(
+            self,
+            "Workflow imported. Structure is valid; references have not been checked.",
+            "success",
+            status=self.status,
         )
 
     def export_workflow(self) -> None:
-        entry = self.selected()
-        if not entry or not entry.workflow:
+        entry = self._pick(valid=True)
+        if entry is None:
             return
         filename, _ = QFileDialog.getSaveFileName(
             self,
@@ -221,9 +253,9 @@ class WorkflowsPage(QWidget):
         try:
             self.store.export_file(entry.path, Path(filename))
         except WorkflowStoreError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
-        self.status.setText("Workflow exported.")
+        notify(self, "Workflow exported.", "success", status=self.status)
 
     def _editor(
         self, data: dict, path: Path | None = None, expected: bytes | None = None
@@ -269,7 +301,12 @@ class WorkflowsPage(QWidget):
         layout.addWidget(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted and result:
             self.refresh(selected=result[0].path)
-            self.status.setText("Workflow saved. References have not been checked.")
+            notify(
+                self,
+                "Workflow saved. References have not been checked.",
+                "success",
+                status=self.status,
+            )
 
     def new_workflow(self) -> None:
         self._editor(
@@ -283,20 +320,20 @@ class WorkflowsPage(QWidget):
         )
 
     def edit_workflow(self) -> None:
-        entry = self.selected()
-        if not entry or not entry.workflow or entry.builtin:
+        entry = self._pick(valid=True, editable=True)
+        if entry is None:
             return
         try:
             expected = entry.path.read_bytes()
             workflow = self.store.read(entry.path)
         except (OSError, WorkflowStoreError) as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         self._editor(workflow.model_dump(mode="json"), entry.path, expected)
 
     def duplicate_workflow(self) -> None:
-        entry = self.selected()
-        if not entry or not entry.workflow:
+        entry = self._pick(valid=True)
+        if entry is None:
             return
         try:
             source = self.store.read(entry.path)
@@ -312,20 +349,25 @@ class WorkflowsPage(QWidget):
             data["name"] = source.name[:110] + " copy"
             created = self.store.create(data)
         except (WorkflowStoreError, OSError) as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         self.refresh(selected=created.path)
-        self.status.setText("Workflow duplicated. References have not been checked.")
+        notify(
+            self,
+            "Workflow duplicated. References have not been checked.",
+            "success",
+            status=self.status,
+        )
 
     def arrange_workflow(self) -> None:
-        entry = self.selected()
-        if not entry or not entry.workflow or entry.builtin:
+        entry = self._pick(valid=True, editable=True)
+        if entry is None:
             return
         try:
             expected = entry.path.read_bytes()
             workflow = self.store.read(entry.path)
         except (OSError, WorkflowStoreError) as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         data = workflow.model_dump(mode="json")
         try:
@@ -334,7 +376,12 @@ class WorkflowsPage(QWidget):
                 item.workflow.id for item in self.store.list() if item.workflow
             ]
         except OSError as exc:
-            self.status.setText(f"Cannot read local references: {exc}")
+            notify(
+                self,
+                f"Cannot read local references: {exc}",
+                "error",
+                status=self.status,
+            )
             return
 
         def save_steps(steps):
@@ -351,16 +398,16 @@ class WorkflowsPage(QWidget):
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.refresh(selected=entry.path)
-            self.status.setText("Workflow steps saved.")
+            notify(self, "Workflow steps saved.", "success", status=self.status)
 
     def delete_workflow(self) -> None:
-        entry = self.selected()
-        if not entry or entry.builtin:
+        entry = self._pick(editable=True)
+        if entry is None:
             return
         try:
             expected = entry.path.read_bytes()
         except OSError as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         label = entry.workflow.name if entry.workflow else entry.path.name
         choice = QMessageBox.question(
@@ -375,7 +422,7 @@ class WorkflowsPage(QWidget):
         try:
             self.store.delete(entry.path, expected)
         except (OSError, WorkflowStoreError) as exc:
-            self.status.setText(str(exc))
+            notify(self, str(exc), "error", status=self.status)
             return
         self.refresh()
-        self.status.setText("Workflow deleted.")
+        notify(self, "Workflow deleted.", "success", status=self.status)

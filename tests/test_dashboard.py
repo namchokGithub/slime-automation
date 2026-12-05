@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore
 from slime_automation.ui.pages.dashboard import DashboardPage
+from slime_automation.ui.widgets.notifications import NotificationHost
 
 
 class DevicePage:
@@ -393,4 +394,20 @@ def test_failure_diagnostic_includes_step_and_reason(tmp_path):
     app.processEvents()
     assert page.diagnostic_record.step_id == "find_home"
     assert "not detected" in page.diagnostic_record.reason.lower()
+    page.close()
+
+
+def test_blocked_start_notifies_warning(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    page = DashboardPage(
+        DevicePage(),
+        WorkflowStore(tmp_path / "saved", tmp_path / "workflows"),
+        TemplateStore(tmp_path / "templates"),
+    )
+    host = NotificationHost(page)
+    page.start()
+    app.processEvents()
+    (bar,) = host.bars()
+    assert bar.level == "warning"
+    assert bar.text == page.status.text()
     page.close()

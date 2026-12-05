@@ -1,6 +1,6 @@
 ﻿# Workflow engine
 
-The engine is also available through the GUI: Workflows creates and edits definitions, Teach Mode adds template-based steps, and Dashboard starts explicit dry runs only. The GUI does not run live input workflows. Read-only Predator observation prototypes are provided in `workflows/predator_observe/`; no playable game workflow is provided or verified. See `docs/predator-observe.md`. Do not use it for unattended game automation until real transitions and safety rules have been validated.
+The engine is also available through the GUI: Workflows creates and edits definitions, Teach Mode adds template-based steps, Dashboard starts explicit dry runs only, and Flow Builder builds flows from screenshots and runs them live (see Flow Builder below). Read-only Predator observation prototypes are provided in `workflows/predator_observe/`; no playable game workflow is provided or verified. See `docs/predator-observe.md`. Do not use it for unattended game automation until real transitions and safety rules have been validated.
 
 `Workflow.model_validate_json()` validates JSON, and `Workflow.model_json_schema()` generates its schema; `workflow.schema.json` is the corresponding snapshot. Step IDs are unique within each workflow. Templates and workflows are referenced by IDs, which must be supplied in explicit mappings by the caller. Input actions require `expected_state` (a template ID); optional `expected_next` is checked after actual input. `tap_template` also requires a target template. A missing state, target, disconnection, timeout, recursion, or execution limit stops the run. Coordinate actions are bounds-checked by the ADB adapter.
 
@@ -23,8 +23,24 @@ A small example (template IDs must be supplied by the caller):
 
 For dry runs pass `dry_run=True` explicitly to `WorkflowRunner.run`. Detection and branching run normally, but tap and swipe are skipped; expected-next verification is also skipped because the input was not sent. Call `pause()`, `resume()`, or `stop()` from another thread. Pause revalidates image detections before input; an in-flight ADB command cannot be interrupted and must finish or time out first. The global timeout continues while paused. On failure the adapter attempts a screenshot, retained in memory as `runner.last_diagnostic`; Dashboard also attempts to save it under `.slime-automation/diagnostics/`; failures while capturing it do not replace the original error.
 
-The process-wide device guard prevents two engine workers in this application process from controlling the same serial concurrently. It does not coordinate with other applications or processes. Image matching cannot infer purchases or refill actions from arbitrary coordinates: callers must not enable live workflows that could perform them, and must review actual screen transitions before live operation. Phase 6 must implement and verify any additional restrictions and game-specific safety mechanisms before enabling real game workflows.
+The process-wide device guard prevents two engine workers in this application process from controlling the same serial concurrently. It does not coordinate with other applications or processes. Image matching cannot infer purchases or refill actions from arbitrary coordinates. Live runs from Flow Builder are enabled by user decision (2026-12-03): the user is responsible for flows that could spend resources and should review actual screen transitions first. Additional game-specific safety mechanisms remain future work.
 
 In the Workflows page, select a local workflow and choose **Edit / arrange steps**. Add or edit a step to configure its action, templates, timing, and applicable parameters in a form; condition branches and loop bodies have their own step lists. Built-in examples are read-only and can be duplicated first. The workflow is revalidated when saved, but template and sub-workflow references are resolved only when a dry run starts. Editing definitions does not send game input.
 
 Dashboard shows image-check events for the current run and logs them to the in-memory Logs page. A missing image in a condition is a branch result and does not by itself mean the run failed. A wait timeout reports that the image was not confirmed; a dry run marks expected-next verification as skipped because no input was sent. On failure, Dashboard and Logs can preview the latest diagnostic captured after the failure; it is not necessarily the exact frame used for the failed match. A new run clears the current preview, while previously saved files remain on disk.
+
+## Flow Builder
+
+Flow Builder edits ordinary workflow JSON and templates; it does not add a new format. Each visual step becomes fixed workflow steps with a stable two-digit number `NN` assigned when the step is created (reordering does not rename anything):
+
+| Visual step | Generated steps |
+| --- | --- |
+| Find image, tap it | `sNN_wait` (`wait_for` the tap image), then `sNN_tap` (`tap_template`; `expected_state` is the tap image or a separate screen-check image) |
+| Tap box centre | `sNN_wait` (`wait_for` the screen-check image), then `sNN_tap` (`tap` at the box centre with that `expected_state`) |
+| Wait | `sNN_delay` (`wait`) |
+
+An optional next-screen image becomes `expected_next`. Templates are named `<flow_id>__sNN_<target|check|next>` with category equal to the flow ID; Save deletes only templates in that category that the flow no longer uses, and refuses names already used by templates outside the flow. Steps not made in Flow Builder are kept unchanged and shown as locked rows. The runner checks screens at a fixed 0.80, so the Flow Builder threshold range is 0.80–1.00. Flow IDs are limited to 64 characters so template names fit the 80-character identifier limit.
+
+Loaded images are normalized in memory to the device resolution entered or fetched with **Use device size** (remembered as `target_resolution` in `preferences.json`). Captures from the device are already native. JPG input is accepted but may match less reliably.
+
+**Test selected step** runs only that step's generated steps; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Run flow** saves first, then uses the Dashboard preflight. Both send real input after a confirmation shown once per device per session. While a Flow Builder run is active, editing, Devices, and the Dashboard Start button are disabled.

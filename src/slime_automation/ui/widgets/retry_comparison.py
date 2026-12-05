@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.ui.pages.devices import AdbWorker
+from slime_automation.ui.widgets.notifications import notify
 from slime_automation.vision.matching import MatchError, decode_png, load_png
 from slime_automation.vision.retry_comparison import (
     compare_retry_image,
@@ -177,14 +178,22 @@ class RetryComparison(QGroupBox):
             self.exhausted.currentData(),
         )
         if not available or not exhausted or available == exhausted:
-            self.status.setText("Select two different saved templates.")
+            notify(
+                self,
+                "Select two different saved templates.",
+                "warning",
+                status=self.status,
+            )
             return
         sources = [(p.name, p) for p in self.paths]
         if self.latest.isChecked() and self.screenshot:
             sources.insert(0, ("Latest device screenshot", bytes(self.screenshot)))
         if not sources:
-            self.status.setText(
-                "Capture a device screenshot or select PNG screenshot files."
+            notify(
+                self,
+                "Capture a device screenshot or select PNG screenshot files.",
+                "warning",
+                status=self.status,
             )
             return
         self.invalidate()
@@ -282,15 +291,20 @@ class RetryComparison(QGroupBox):
                 item.setToolTip(ocr_detail)
                 self.table.setItem(index, 5, item)
             self.table.resizeColumnsToContents()
-            self.status.setText(
-                "Comparison complete. Set expected states to check cross-matches."
+            notify(
+                self,
+                "Comparison complete. Set expected states to check cross-matches.",
+                "success",
+                status=self.status,
             )
             self.update_results()
 
         self.worker = AdbWorker(operation, self)
         self.worker.succeeded.connect(show)
         self.worker.failed.connect(
-            lambda error: self.status.setText(f"Comparison failed: {error}")
+            lambda error: notify(
+                self, f"Comparison failed: {error}", "error", status=self.status
+            )
         )
         self.worker.finished.connect(self.finished)
         self.status.setText("Comparing screenshots…")
@@ -346,7 +360,7 @@ class RetryComparison(QGroupBox):
     def finished(self):
         worker, self.worker = self.worker, None
         if worker.isInterruptionRequested():
-            self.status.setText("Comparison canceled.")
+            notify(self, "Comparison canceled.", "info", status=self.status)
         worker.deleteLater()
         self.enabled_state()
         self.busy_changed.emit()

@@ -1,29 +1,44 @@
 # Slime Automation
 
-A local Windows desktop tool planned for automating daily quests in SLIME: ISEKAI Memories using BlueStacks, ADB, computer vision and configurable workflows.
-
-The Devices page supports ADB discovery, connection, device details, and screenshots. The Templates page can test PNG image matching; automation is not implemented.
-
 ## Setup
 
-Requires Python 3.15 and uv. From the repository root, run `uv sync` to create the environment and install dependencies. PySide6 Essentials provides the Qt Widgets used by the shell.
-
-On Windows, launch the application with:
+Requires Windows, Python 3.15, uv, and separately configured BlueStacks and ADB. From the repository root:
 
 ```powershell
+uv sync
 .\.venv\Scripts\python.exe -m slime_automation
 ```
 
-Run focused local checks with:
+Run from the project root to reuse settings, templates, workflows, and diagnostics stored under `.slime-automation/`.
+
+## Getting started
+
+1. **Devices:** Set the ADB path and emulator host/port, choose **Connect** or **Discover**, then select an online device and capture a screenshot.
+2. **Templates:** Choose **Crop screenshot** or **Import PNG** to save a template. Use **Test matching** to check its threshold and optional search region (ROI).
+3. **Flow Builder:** Open or capture a screenshot, box the target, and add a tap step. **Test selected step** and **Run flow** send real taps after confirmation. Each step checks the screen before tapping; **Stop** ends the run after the current operation.
+
+Use **Workflows** to create, edit, import, or export workflow JSON. **Teach Mode** adds template-based steps, **Logs** shows messages and failure screenshots, and **Settings** controls matching options, step defaults, and theme.
+
+## Limitations
+
+- **Dashboard** runs workflows in dry-run mode only and sends no game input. Live GUI execution is available through **Flow Builder**.
+- No playable game workflow is bundled or verified. Review flows before running, especially steps that spend in-game resources.
+- Image matching needs calibrated templates and thresholds. PNG alpha masking is unsupported; retry-state checks are read-only and require calibration against real screenshots.
+
+## Development
+
+Run local tests and lint checks on Windows:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\ruff.exe check .
 ```
 
-On the Devices page, enter the path to `adb.exe` (or use `adb` when it is on PATH), enter the emulator host and port, and choose Connect or Discover. Select an online device to refresh its information or capture a screenshot. ADB and BlueStacks must be installed and configured separately; no device is connected automatically. ADB path, host, and port are saved in `.slime-automation/settings.json` under the current working directory when editing is finished. Run from the project root to reuse the same settings.
+## Documentation
 
-To test image matching, capture a screenshot on Devices, open Templates, select one or more PNG files, and choose **Test matching**. Each template's strongest match is shown when its score meets the threshold. Optionally enter all four ROI fields (X, Y, width, height) in screenshot pixels to restrict the search. Images must fit within the ROI and contain visual detail. Transparent PNG pixels are treated as ordinary colors; alpha masking is not supported. The screenshot is kept in memory and is cleared if the device selection changes.
+- [Requirements and roadmap](Overview.md)
+- [Architecture](docs/architecture.md)
+- [Workflow format and safety limitations](docs/workflows.md)
 
 To test matching, capture a screenshot on Devices, open Templates, select one or more PNG files, and choose **Test matching**. The strongest match per template is shown when its score meets the threshold. By default, the app searches sizes from 50% to 200% in 2% steps; disable multiple sizes to search the original size only. Multi-size matching may take several seconds per template. Optionally enter all four ROI fields (X, Y, width, height) in screenshot pixels. Templates must fit within the ROI and contain visual detail. PNG alpha is ignored; transparent pixels are treated as colors. The screenshot stays in memory and is cleared if the selected device changes.
 
@@ -47,7 +62,8 @@ The retry comparison searches 20%–200% when multiple sizes are enabled, which 
 The comparison also attempts to read the count with Windows OCR using the selected available template as the `Left: x` label anchor. The OCR result is experimental and must be checked against the screenshot; unreadable counts are shown as such. It requires Windows English OCR support. It does not change the Dashboard check or control the game.
 
 See `Overview.md` for requirements and `docs/architecture.md` for the current architecture.
+![slimes](/src/assets/images/rimuru-128x128.png)
 
 ---
 
-© 2026 Namchok Singhachai. Slime Automation is released under the MIT License.
+© 2026 Namchok Singhachai. Released under the [MIT License](LICENSE).

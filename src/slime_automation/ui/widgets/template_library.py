@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from slime_automation.storage.templates import TemplateError, TemplateStore
 from slime_automation.ui.dialogs.template_editor import TemplateEditor
 from slime_automation.ui.pages.settings import read_creation_defaults
+from slime_automation.ui.widgets.notifications import notify
 
 
 class TemplateLibrary(QWidget):
@@ -158,7 +159,12 @@ class TemplateLibrary(QWidget):
     def create_from_screenshot(self):
         image = QImage.fromData(self.screenshot, "PNG")
         if image.isNull():
-            self.message.setText("Capture a valid device screenshot first.")
+            notify(
+                self,
+                "Capture a valid device screenshot first.",
+                "warning",
+                status=self.message,
+            )
             return
         self._create(image)
 
@@ -169,7 +175,7 @@ class TemplateLibrary(QWidget):
         if filename:
             image = QImage(filename, "PNG")
             if image.isNull():
-                self.message.setText("Could not load PNG image.")
+                notify(self, "Could not load PNG image.", "error", status=self.message)
             else:
                 self._create(image)
 
@@ -187,7 +193,9 @@ class TemplateLibrary(QWidget):
         if not buffer.open(
             QIODevice.OpenModeFlag.WriteOnly
         ) or not dialog.crop_image().save(buffer, "PNG"):
-            self.message.setText("Could not encode template image.")
+            notify(
+                self, "Could not encode template image.", "error", status=self.message
+            )
             return
         try:
             item = self.store.create(
@@ -197,9 +205,9 @@ class TemplateLibrary(QWidget):
                 dialog.threshold.value(),
             )
             self.refresh(item.id)
-            self.message.setText("Template saved.")
+            notify(self, "Template saved.", "success", status=self.message)
         except (TemplateError, OSError) as exc:
-            self.message.setText(str(exc))
+            notify(self, str(exc), "error", status=self.message)
 
     def edit_selected(self):
         item = self.selected()
@@ -241,7 +249,7 @@ class TemplateLibrary(QWidget):
         layout.addWidget(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.refresh(item.id)
-            self.message.setText("Template details updated.")
+            notify(self, "Template details updated.", "success", status=self.message)
 
     def recrop_selected(self):
         item = self.selected()
@@ -249,7 +257,7 @@ class TemplateLibrary(QWidget):
             return
         image = QImage(str(item.path), "PNG")
         if image.isNull():
-            self.message.setText("Could not load template image.")
+            notify(self, "Could not load template image.", "error", status=self.message)
             return
         dialog = TemplateEditor(image, self)
         dialog.name.setText(item.name)
@@ -274,14 +282,16 @@ class TemplateLibrary(QWidget):
         if not buffer.open(
             QIODevice.OpenModeFlag.WriteOnly
         ) or not dialog.crop_image().save(buffer, "PNG"):
-            self.message.setText("Could not encode template image.")
+            notify(
+                self, "Could not encode template image.", "error", status=self.message
+            )
             return
         try:
             self.store.replace_image(item.id, bytes(data))
             self.refresh(item.id)
-            self.message.setText("Template image updated.")
+            notify(self, "Template image updated.", "success", status=self.message)
         except (TemplateError, OSError) as exc:
-            self.message.setText(str(exc))
+            notify(self, str(exc), "error", status=self.message)
 
     def delete_selected(self):
         item = self.selected()
@@ -300,6 +310,6 @@ class TemplateLibrary(QWidget):
             self.store.delete(item.id)
             self.template_deleted.emit(item.path)
             self.refresh()
-            self.message.setText("Template deleted.")
+            notify(self, "Template deleted.", "success", status=self.message)
         except (TemplateError, OSError) as exc:
-            self.message.setText(str(exc))
+            notify(self, str(exc), "error", status=self.message)

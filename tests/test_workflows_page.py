@@ -172,3 +172,73 @@ def test_arrange_step_edits_are_validated_and_saved(tmp_path, monkeypatch):
     assert "saved" in page.status.text().lower()
     page.close()
     app.processEvents()
+
+
+def test_import_and_failed_export_notify(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from slime_automation.ui.widgets.notifications import NotificationHost
+
+    app = QApplication.instance() or QApplication([])
+    source = tmp_path / "source.json"
+    source.write_text(
+        json.dumps(
+            {
+                "id": "daily",
+                "name": "Daily",
+                "steps": [{"id": "d", "action": "detect", "template": "home"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    destination = tmp_path / "output.json"
+    page = WorkflowsPage(store=WorkflowStore(tmp_path / "saved", tmp_path / "empty"))
+    host = NotificationHost(page)
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(source), "JSON")
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        lambda *args, **kwargs: (str(destination), "JSON"),
+    )
+    page.import_workflow()
+    assert [bar.level for bar in host.bars()] == ["success"]
+    page.export_workflow()
+    page.export_workflow()
+    assert [bar.level for bar in host.bars()] == ["error", "success", "success"]
+    page.close()
+    app.processEvents()
+
+
+def test_actions_without_selection_or_on_builtin_warn(tmp_path):
+    from slime_automation.ui.widgets.notifications import NotificationHost
+
+    QApplication.instance() or QApplication([])
+    builtin = tmp_path / "builtin"
+    builtin.mkdir()
+    (builtin / "sample.json").write_text(
+        json.dumps(
+            {
+                "id": "sample",
+                "name": "Sample",
+                "steps": [{"id": "d", "action": "detect", "template": "home"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    page = WorkflowsPage(store=WorkflowStore(tmp_path / "saved", builtin))
+    page.refresh()
+    host = NotificationHost(page)
+    page.items.setCurrentRow(-1)
+    page.validate_selected()
+    page.export_workflow()
+    page.duplicate_workflow()
+    assert [b.text for b in host.bars()] == ["Select a workflow first."]
+    assert host.bars()[0].count == 3
+    page.items.setCurrentRow(0)
+    for action in (page.edit_workflow, page.arrange_workflow, page.delete_workflow):
+        action()
+    (bar,) = [b for b in host.bars() if "read-only" in b.text]
+    assert bar.level == "warning"
+    page.deleteLater()

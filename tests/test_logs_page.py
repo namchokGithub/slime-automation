@@ -2,9 +2,10 @@ import logging
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from slime_automation.ui.pages.logs import LogsPage
+from slime_automation.ui.widgets.notifications import NotificationHost
 
 
 def test_logs_capture_filter_clear_and_export(tmp_path):
@@ -22,5 +23,19 @@ def test_logs_capture_filter_clear_and_export(tmp_path):
     assert "warning example" in dest.read_text(encoding="utf-8")
     page.clear_logs()
     assert not page.text.toPlainText()
+    page.dispose()
+    page.close()
+
+
+def test_export_notifies_success(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    page = LogsPage()
+    host = NotificationHost(page)
+    dest = tmp_path / "logs.txt"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(dest), ""))
+    page.export_dialog()
+    app.processEvents()
+    (bar,) = host.bars()
+    assert bar.level == "success"
     page.dispose()
     page.close()
