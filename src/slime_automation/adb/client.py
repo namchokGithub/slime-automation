@@ -74,21 +74,24 @@ class AdbClient:
                 )
         return devices
 
+    @staticmethod
+    def _clean_output(raw: bytes) -> str:
+        lines = [
+            line.strip()
+            for line in raw.decode("utf-8", errors="replace").splitlines()
+            if line.strip() and not line.lstrip().startswith("*")
+        ]
+        return "\n".join(lines)
+
     def connect(self, host: str, port: int) -> str:
-        response = (
-            self._run("connect", self._address(host, port))
-            .decode("utf-8", errors="replace")
-            .strip()
-        )
+        response = self._clean_output(self._run("connect", self._address(host, port)))
         if not response.lower().startswith(("connected to ", "already connected to ")):
             raise AdbError(response or "ADB did not confirm the connection.")
         return response
 
     def disconnect(self, serial: str) -> str:
         serial = self._serial(serial)
-        response = (
-            self._run("disconnect", serial).decode("utf-8", errors="replace").strip()
-        )
+        response = self._clean_output(self._run("disconnect", serial))
         if not response.lower().startswith("disconnected "):
             raise AdbError(response or "ADB did not confirm disconnection.")
         return response

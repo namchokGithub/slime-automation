@@ -109,3 +109,24 @@ def test_tap_and_swipe_target_explicit_device(monkeypatch):
         client.tap("", 1, 1)
     with pytest.raises(AdbError):
         client.swipe("serial-1", -1, 2, 3, 4, 100)
+
+
+def test_connect_and_disconnect_ignore_daemon_startup_lines(monkeypatch):
+    outputs = iter(
+        [
+            (
+                b"* daemon not running. starting it now on port 5037 *\n"
+                b"* daemon started successfully *\n"
+                b"connected to 127.0.0.1:6610\n"
+            ),
+            b"* daemon started successfully *\ndisconnected 127.0.0.1:6610\n",
+        ]
+    )
+
+    def run(args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, next(outputs), b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    client = AdbClient()
+    assert client.connect("127.0.0.1", 6610) == "connected to 127.0.0.1:6610"
+    assert client.disconnect("127.0.0.1:6610") == "disconnected 127.0.0.1:6610"
