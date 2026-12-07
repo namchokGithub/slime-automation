@@ -53,10 +53,11 @@ QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-butto
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url({icons}/chevron-up-dark.svg); width: 10px; height: 10px; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url({icons}/chevron-down-dark.svg); width: 10px; height: 10px; }
 QSpinBox::up-arrow:disabled, QSpinBox::down-arrow:disabled, QDoubleSpinBox::up-arrow:disabled, QDoubleSpinBox::down-arrow:disabled { image: none; }
-QComboBox { padding-right: 28px; selection-background-color: #3A3F46; selection-color: #FFFFFF; }
+QComboBox { padding-right: 28px; combobox-popup: 0; selection-background-color: #3A3F46; selection-color: #FFFFFF; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 26px; border: none; background: transparent; }
 QComboBox::down-arrow { image: url({icons}/chevron-down-dark.svg); width: 10px; height: 10px; }
-QComboBox QAbstractItemView { background: #2B2B2B; color: #FFFFFF; border: 1px solid #454545; border-radius: 0px; padding: 4px; outline: none; selection-background-color: #3A3F46; selection-color: #FFFFFF; }
+QComboBox QFrame { background: #2B2B2B; border: 1px solid #454545; }
+QComboBox QAbstractItemView { background: #2B2B2B; color: #FFFFFF; border: none; border-radius: 0px; padding: 4px; outline: none; selection-background-color: #3A3F46; selection-color: #FFFFFF; }
 QComboBox QAbstractItemView::item { padding: 6px 8px; min-height: 22px; border-radius: 4px; color: #FFFFFF; background: transparent; }
 QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected { background: #3A3F46; color: #FFFFFF; }
 
