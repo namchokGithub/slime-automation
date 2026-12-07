@@ -1,7 +1,10 @@
 """Bridge between the workflow runner, ADB and image matching."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
 
 from slime_automation.adb.client import AdbClient
 from slime_automation.engine.runner import WorkflowError
@@ -15,10 +18,25 @@ class AdbVisionDevice:
         templates: Mapping[str, Path],
         *,
         multi_scale: bool = False,
+        cancelled: Callable[[], bool] | None = None,
     ) -> None:
         self.adb = adb
         self.templates = dict(templates)
         self.multi_scale = multi_scale
+        self.cancelled = cancelled
+        self._cache: dict[Path, tuple[int, NDArray[np.uint8]]] = {}
+
+    def _load_template(self, path: Path) -> NDArray[np.uint8]:
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            return load_png(path)
+        cached = self._cache.get(path)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        image = load_png(path)
+        self._cache[path] = (mtime, image)
+        return image
 
     def capture_diagnostic(self, serial: str) -> bytes:
         return self.adb.screenshot(serial)
@@ -42,10 +60,12 @@ class AdbVisionDevice:
         screenshot = decode_png(self.adb.screenshot(serial))
         matches = find_templates(
             screenshot,
-            {template: load_png(path)},
+            {template: self._load_template(path)},
             threshold,
             roi,
             multi_scale=self.multi_scale,
+            early_exit=True,
+            cancelled=self.cancelled,
         )
         return matches[0].center if matches else None
 

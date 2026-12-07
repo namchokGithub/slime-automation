@@ -50,6 +50,7 @@ def find_templates(
     roi: tuple[int, int, int, int] | None = None,
     *,
     multi_scale: bool = False,
+    early_exit: bool = False,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[Match]:
     if not 0 <= threshold <= 1:
@@ -57,7 +58,12 @@ def find_templates(
     return [
         match
         for match in score_templates(
-            screenshot, templates, roi, multi_scale=multi_scale, cancelled=cancelled
+            screenshot,
+            templates,
+            roi,
+            multi_scale=multi_scale,
+            stop_at=threshold if early_exit else None,
+            cancelled=cancelled,
         )
         if match.score >= threshold
     ]
@@ -70,6 +76,7 @@ def score_templates(
     *,
     multi_scale: bool = False,
     min_scale: float = 0.5,
+    stop_at: float | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[Match]:
     """Return each usable template's best score, including negative values."""
@@ -104,11 +111,15 @@ def score_templates(
         if np.all(template == template[0, 0]):
             raise MatchError(f"Template {name} has no visual detail.")
         best = None
-        scales = (
-            (i / 100 for i in range(round(min_scale * 100), 201, 2))
-            if multi_scale
-            else (1.0,)
-        )
+        if multi_scale:
+            raw_scales = [i / 100 for i in range(round(min_scale * 100), 201, 2)]
+            if 1.0 in raw_scales:
+                raw_scales.remove(1.0)
+                scales: tuple[float, ...] = (1.0, *raw_scales)
+            else:
+                scales = tuple(raw_scales)
+        else:
+            scales = (1.0,)
         seen = set()
         for scale in scales:
             if cancelled and cancelled():
@@ -137,6 +148,8 @@ def score_templates(
                     float(score),
                     scale,
                 )
+            if stop_at is not None and best.score >= stop_at:
+                break
         if not seen:
             raise MatchError(
                 f"Template {name} cannot fit in the search region at the selected scales."

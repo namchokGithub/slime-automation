@@ -336,14 +336,34 @@ class WorkflowRunner:
                     self._check(serial, deadline)
                     with self.control:
                         epoch = self.pause_epoch
-                    state = self._detect(serial, step.expected_state, 0.8, deadline)
-                    target = (
-                        self._detect(
-                            serial, step.template, step.threshold, deadline, step.roi
+                    if (
+                        isinstance(step, TapTemplate)
+                        and step.expected_state == step.template
+                        and step.roi is None
+                        and step.threshold >= 0.8
+                    ):
+                        target = self._detect(
+                            serial, step.template, step.threshold, deadline
                         )
-                        if isinstance(step, TapTemplate)
-                        else None
-                    )
+                        if target is not None or step.threshold == 0.8:
+                            state = target
+                        else:
+                            state = self._detect(
+                                serial, step.expected_state, 0.8, deadline
+                            )
+                    else:
+                        state = self._detect(serial, step.expected_state, 0.8, deadline)
+                        target = (
+                            self._detect(
+                                serial,
+                                step.template,
+                                step.threshold,
+                                deadline,
+                                step.roi,
+                            )
+                            if isinstance(step, TapTemplate)
+                            else None
+                        )
                     self._check(serial, deadline)
                     with self.control:
                         if self.paused or self.pause_epoch != epoch:

@@ -311,3 +311,54 @@ def test_run_while_busy_warns(page):
     page.adb_worker = None
     assert [b.level for b in host.bars()] == ["warning"]
     assert "finish" in host.bars()[0].text
+
+
+def test_new_flow_dialog_shows_inline_warning_and_updates_select(page):
+    from slime_automation.ui.pages.flow_builder import NewFlowDialog
+
+    dialog = NewFlowDialog({"existing"}, page)
+    dialog.id_input.setText("bad id")
+    assert not dialog.warning.isHidden()
+    dialog._submit()
+    assert dialog.flow_id == ""
+    dialog.id_input.setText("EXISTING")
+    assert "already exists" in dialog.warning.text()
+    dialog.id_input.setText("predator_run")
+    dialog.name_input.setText("Predator Run")
+    assert dialog.warning.isHidden()
+    dialog._submit()
+    assert dialog.flow_id == "predator_run"
+    assert dialog.flow_name == "Predator Run"
+
+    page.new_flow(dialog.flow_id, dialog.flow_name)
+    assert "Predator Run · predator_run (unsaved)" in page.flow_select.currentText()
+
+
+def test_delete_button_confirms_and_zoom_controls_work(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    page.add_wait(1.0)
+    page.step_list.setCurrentRow(0)
+    asked = []
+    page.confirm_delete = lambda label: (asked.append(label), False)[1]
+    page.delete_button.click()
+    assert len(asked) == 1
+    assert len(page.draft.items) == 1
+    page.confirm_delete = lambda _label: True
+    page.delete_button.click()
+    assert len(page.draft.items) == 0
+
+    page._zoom(1.25)
+    assert not page.view.fit_mode
+    page._zoom_fit()
+    assert page.view.fit_mode
+    page._zoom_100()
+    assert not page.view.fit_mode
+    assert page.view.transform().m11() == pytest.approx(1.0)
+
+
+def test_elapsed_shows_time_limit(page):
+    page.new_flow("daily", "Daily")
+    page.flow_timeout.setValue(120)
+    page._tick()
+    assert "/ 120 s" in page.elapsed.text()

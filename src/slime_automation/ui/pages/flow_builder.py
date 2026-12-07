@@ -13,17 +13,21 @@ from numpy.typing import NDArray
 from PySide6.QtCore import QLocale, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QBoxLayout,
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -96,32 +100,135 @@ ROLE_LABELS: dict[str, str] = {
     "check": "Screen check",
     "next": "Next screen",
 }
+UNSAVED_FLOW_DATA = "__unsaved__"
 
 
 def to_qimage(image: NDArray[np.uint8]) -> QImage:
     return QImage.fromData(encode_png(image), "PNG")
 
 
+class NewFlowDialog(QDialog):
+    """Single-step dialog for creating a flow with inline validation."""
+
+    def __init__(self, taken_ids: set[str], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("New flow")
+        self.setMinimumWidth(380)
+        self._taken = {item.casefold() for item in taken_ids}
+        self.flow_id = ""
+        self.flow_name = ""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+        heading = QLabel("New flow")
+        heading.setObjectName("sectionTitle")
+        layout.addWidget(heading)
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.id_input = QLineEdit()
+        self.id_input.setPlaceholderText("e.g. daily_predator")
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText("Optional display name")
+        form.addRow("Flow ID", self.id_input)
+        form.addRow("Flow name", self.name_input)
+        layout.addLayout(form)
+        self.warning = QLabel("")
+        self.warning.setWordWrap(True)
+        self.warning.setStyleSheet("color: #E06C75; font-size: 12px;")
+        self.warning.hide()
+        layout.addWidget(self.warning)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self._submit)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.id_input.textChanged.connect(self._validate_live)
+        self.id_input.setFocus()
+
+    def _error_for(self, raw_id: str) -> str:
+        flow_id = raw_id.strip()
+        if not flow_id:
+            return "Enter a Flow ID (letters, digits, '_' or '-', up to 64)."
+        if not re.fullmatch(FLOW_ID_PATTERN, flow_id):
+            return "Flow ID must be 1–64 letters, digits, '_' or '-'."
+        if flow_id.casefold() in self._taken:
+            return f"A workflow with ID '{flow_id}' already exists."
+        return ""
+
+    def _validate_live(self, text: str) -> None:
+        if not text.strip():
+            self.warning.hide()
+            return
+        error = self._error_for(text)
+        if error:
+            self.warning.setText(error)
+            self.warning.show()
+        else:
+            self.warning.hide()
+
+    def _submit(self) -> None:
+        error = self._error_for(self.id_input.text())
+        if error:
+            self.warning.setText(error)
+            self.warning.show()
+            self.id_input.setFocus()
+            return
+        self.flow_id = self.id_input.text().strip()
+        self.flow_name = self.name_input.text().strip() or self.flow_id
+        self.accept()
+
+
 class FitCropView(CropView):
-    """Crop view that always shows the whole screenshot, scaled to fit."""
+    """Crop view that fits by default and supports zoom in/out, 100%, and pan."""
 
     def __init__(self, image: QImage) -> None:
         super().__init__(image)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setMinimumSize(360, 160)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.fit_mode = True
 
     def _fit(self) -> None:
         self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
+    def fit(self) -> None:
+        self.fit_mode = True
+        self._fit()
+
+    def reset_zoom(self) -> None:
+        self.fit_mode = False
+        self.resetTransform()
+
+    def zoom_by(self, factor: float) -> None:
+        self.fit_mode = False
+        current = self.transform().m11()
+        target = min(8.0, max(0.2, current * factor))
+        if current > 0:
+            step = target / current
+            self.scale(step, step)
+
+    def wheelEvent(self, event) -> None:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y()
+            if delta > 0:
+                self.zoom_by(1.25)
+            elif delta < 0:
+                self.zoom_by(0.8)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._fit()
+        if self.fit_mode:
+            self._fit()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        self._fit()
+        if self.fit_mode:
+            self._fit()
 
 
 class FlowBuilderPage(QWidget):
@@ -156,6 +263,7 @@ class FlowBuilderPage(QWidget):
         self.diagnostics_directory = diagnostics_directory or data / "diagnostics"
         self.confirm_live = confirm_live or self._ask_live
         self.confirm_discard: Callable[[], bool] = self._ask_discard
+        self.confirm_delete: Callable[[str], bool] = self._ask_delete
         self.is_other_busy = is_other_busy or (lambda: False)
         self.draft: FlowDraft | None = None
         self.entry_path: Path | None = None
@@ -256,7 +364,10 @@ class FlowBuilderPage(QWidget):
         left.addWidget(self._section("Steps"))
         self.step_list = QListWidget()
         self.step_list.setObjectName("stepList")
+        self.step_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.step_list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.step_list.currentRowChanged.connect(self._step_selected)
+        self.step_list.model().rowsMoved.connect(self._steps_reordered)
         self.step_list.setIconSize(QSize(64, 40))
         left.addWidget(self.step_list, 1)
         moves = QHBoxLayout()
@@ -265,7 +376,7 @@ class FlowBuilderPage(QWidget):
         self.down_button = QPushButton("Down")
         self.down_button.clicked.connect(lambda: self.move_step(self._selected(), 1))
         self.delete_button = QPushButton("Delete")
-        self.delete_button.clicked.connect(lambda: self.delete_step(self._selected()))
+        self.delete_button.clicked.connect(self._confirm_delete_step)
         for button in (self.up_button, self.down_button, self.delete_button):
             moves.addWidget(button)
         left.addLayout(moves)
@@ -328,6 +439,25 @@ class FlowBuilderPage(QWidget):
         draw_row.addWidget(draw_label)
         draw_row.addWidget(self.draw_role)
         draw_row.addStretch()
+        self.zoom_out_button = QPushButton("−")
+        self.zoom_out_button.setToolTip("Zoom out")
+        self.zoom_out_button.setFixedWidth(34)
+        self.zoom_out_button.clicked.connect(lambda: self._zoom(0.8))
+        self.zoom_in_button = QPushButton("+")
+        self.zoom_in_button.setToolTip("Zoom in")
+        self.zoom_in_button.setFixedWidth(34)
+        self.zoom_in_button.clicked.connect(lambda: self._zoom(1.25))
+        self.zoom_fit_button = QPushButton("Fit")
+        self.zoom_fit_button.clicked.connect(self._zoom_fit)
+        self.zoom_100_button = QPushButton("100%")
+        self.zoom_100_button.clicked.connect(self._zoom_100)
+        for button in (
+            self.zoom_out_button,
+            self.zoom_in_button,
+            self.zoom_fit_button,
+            self.zoom_100_button,
+        ):
+            draw_row.addWidget(button)
         image_box.addLayout(draw_row)
         self.image_area = QVBoxLayout()
         self.image_placeholder = QLabel(
@@ -439,22 +569,46 @@ class FlowBuilderPage(QWidget):
             self.flow_select.addItem(
                 f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
             )
-        if current is not None:
+        if self.draft is not None and current is None:
+            self._show_unsaved_in_select()
+        elif current is not None:
             index = self.flow_select.findData(str(current))
             if index >= 0:
                 self.flow_select.setCurrentIndex(index)
 
+    def _show_unsaved_in_select(self) -> None:
+        if self.draft is None:
+            return
+        label = f"{self.draft.name} · {self.draft.flow_id} (unsaved)"
+        index = self.flow_select.findData(UNSAVED_FLOW_DATA)
+        if index >= 0:
+            self.flow_select.setItemText(index, label)
+        else:
+            self.flow_select.insertItem(1, label, UNSAVED_FLOW_DATA)
+            index = 1
+        self.flow_select.setCurrentIndex(index)
+
+    def _remove_unsaved_from_select(self) -> None:
+        index = self.flow_select.findData(UNSAVED_FLOW_DATA)
+        if index >= 0:
+            self.flow_select.removeItem(index)
+
     def _flow_selected(self, index: int) -> None:
         path = self.flow_select.itemData(index)
-        if path and Path(path) != self.entry_path:
+        if not path or path == UNSAVED_FLOW_DATA:
+            return
+        if Path(path) != self.entry_path:
             self.open_flow(Path(path))
             if self.entry_path != Path(path):
                 self._restore_flow_selection()
 
     def _restore_flow_selection(self) -> None:
-        index = (
-            self.flow_select.findData(str(self.entry_path)) if self.entry_path else 0
-        )
+        if self.entry_path is not None:
+            index = self.flow_select.findData(str(self.entry_path))
+        elif self.draft is not None:
+            index = self.flow_select.findData(UNSAVED_FLOW_DATA)
+        else:
+            index = 0
         self.flow_select.setCurrentIndex(max(index, 0))
 
     def _ask_discard(self) -> bool:
@@ -467,18 +621,28 @@ class FlowBuilderPage(QWidget):
         )
         return answer == QMessageBox.StandardButton.Discard
 
+    def _ask_delete(self, label: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Delete step?",
+            f"Delete '{label}' from this flow?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def _may_discard(self) -> bool:
         return self.draft is None or not self.dirty or self.confirm_discard()
 
     def _ask_new_flow(self) -> None:
-        flow_id, ok = QInputDialog.getText(
-            self, "New flow", "Flow ID (letters, digits, _ or -, up to 64):"
-        )
-        if not ok:
+        try:
+            taken = {e.workflow.id for e in self.workflows.list() if e.workflow}
+        except OSError as exc:
+            notify(self, f"Cannot read workflows: {exc}", "error", status=self.status)
             return
-        name, ok = QInputDialog.getText(self, "New flow", "Flow name:", text=flow_id)
-        if ok:
-            self.new_flow(flow_id.strip(), name.strip() or flow_id.strip())
+        dialog = NewFlowDialog(taken, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.new_flow(dialog.flow_id, dialog.flow_name)
 
     def new_flow(self, flow_id: str, name: str) -> None:
         if not re.fullmatch(FLOW_ID_PATTERN, flow_id):
@@ -513,7 +677,7 @@ class FlowBuilderPage(QWidget):
         self.pending_images = {}
         self.dirty = True
         self.flow_timeout.setValue(self.draft.timeout)
-        self.flow_select.setCurrentIndex(0)
+        self._show_unsaved_in_select()
         self._render_steps()
         notify(
             self,
@@ -537,6 +701,7 @@ class FlowBuilderPage(QWidget):
         self.pending_images = {}
         self.dirty = False
         self.flow_timeout.setValue(self.draft.timeout)
+        self._remove_unsaved_from_select()
         index = self.flow_select.findData(str(path))
         if index >= 0:
             self.flow_select.setCurrentIndex(index)
@@ -716,6 +881,18 @@ class FlowBuilderPage(QWidget):
             )
         )
         self.image_area.addWidget(self.view, 1)
+
+    def _zoom(self, factor: float) -> None:
+        if self.view is not None:
+            self.view.zoom_by(factor)
+
+    def _zoom_fit(self) -> None:
+        if self.view is not None:
+            self.view.fit()
+
+    def _zoom_100(self) -> None:
+        if self.view is not None:
+            self.view.reset_zoom()
 
     def _device_serial(self) -> str | None:
         return self.devices.device_list.currentData()
@@ -927,6 +1104,28 @@ class FlowBuilderPage(QWidget):
             self.dirty = True
             self._render_steps(target)
 
+    def _confirm_delete_step(self) -> None:
+        index = self._selected()
+        if self.draft is None or not 0 <= index < len(self.draft.items):
+            return
+        row = self.step_list.item(index)
+        label = row.text() if row is not None else f"Step {index + 1}"
+        if self.confirm_delete(label):
+            self.delete_step(index)
+
+    def _steps_reordered(self, *_args) -> None:
+        if self.draft is None:
+            return
+        reordered = [
+            self.step_list.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(self.step_list.count())
+        ]
+        if len(reordered) == len(self.draft.items) and all(
+            item is not None for item in reordered
+        ):
+            self.draft.items = reordered
+            self.dirty = True
+
     def delete_step(self, index: int) -> None:
         if self.draft is None or not 0 <= index < len(self.draft.items):
             return
@@ -976,6 +1175,7 @@ class FlowBuilderPage(QWidget):
                 if item.has_next:
                     text += " → next screen"
                 row = QListWidgetItem(self._thumbnail(item), text)
+            row.setData(Qt.ItemDataRole.UserRole, item)
             self.step_list.addItem(row)
         if select >= 0:
             self.step_list.setCurrentRow(select)
@@ -1200,6 +1400,7 @@ class FlowBuilderPage(QWidget):
         self.devices.setEnabled(False)
         self.running_changed.emit(True)
         self.started = time.monotonic()
+        self._tick()
         self.status.setText(f"{label} running on {serial}. Real taps are sent.")
         logger.info("Live run started: %s on %s", workflow.id, serial)
         self.timer.start()
@@ -1217,7 +1418,12 @@ class FlowBuilderPage(QWidget):
             )
 
     def _tick(self) -> None:
-        self.elapsed.setText(f"{time.monotonic() - self.started:.1f} s")
+        limit = (
+            self.run_worker.workflow.timeout
+            if self.run_worker is not None
+            else (self.draft.timeout if self.draft is not None else self.flow_timeout.value())
+        )
+        self.elapsed.setText(f"{time.monotonic() - self.started:.1f} / {limit:g} s")
 
     def _progress(self, step_id: str, action: str, count: int) -> None:
         self.status.setText(f"{self.run_label}: step {step_id} ({action}) · #{count}")
@@ -1288,6 +1494,8 @@ class FlowRunWorker(QThread):
         self.runner = WorkflowRunner(
             adapter, children, on_step=self._step_started, poll_interval=poll_interval
         )
+        if hasattr(adapter, "cancelled") and adapter.cancelled is None:
+            adapter.cancelled = lambda: self.runner.stopped
 
     def _step_started(self, step_id: str, action: str, count: int) -> None:
         self.current_step_id = step_id
