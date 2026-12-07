@@ -475,6 +475,8 @@ class FlowBuilderPage(QWidget):
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(8)
+        self.step_name = QLineEdit()
+        self.step_name.setPlaceholderText("Optional step name (e.g. Open Daily)")
         self.mode_image = QRadioButton("Find image, tap it")
         self.mode_point = QRadioButton("Tap box centre")
         self.mode_image.setChecked(True)
@@ -495,21 +497,62 @@ class FlowBuilderPage(QWidget):
         self.threshold.setValue(0.8)
         for spin in (self.step_timeout, self.threshold):
             spin.setMinimumWidth(110)
-        grid.addWidget(QLabel("Tap mode"), 0, 0)
+        grid.addWidget(QLabel("Step name"), 0, 0)
+        grid.addWidget(self.step_name, 0, 1, 1, 4)
+        grid.addWidget(QLabel("Tap mode"), 1, 0)
         modes = QHBoxLayout()
         modes.setSpacing(20)
         modes.addWidget(self.mode_image)
         modes.addWidget(self.mode_point)
         modes.addStretch()
-        grid.addLayout(modes, 0, 1, 1, 4)
-        grid.addWidget(self.check_other, 1, 1, 1, 3)
-        grid.addWidget(self.has_next, 2, 1, 1, 3)
-        grid.addWidget(QLabel("Wait up to"), 3, 0)
-        grid.addWidget(self.step_timeout, 3, 1)
-        grid.addWidget(QLabel("Match threshold"), 3, 2)
-        grid.addWidget(self.threshold, 3, 3)
+        grid.addLayout(modes, 1, 1, 1, 4)
+        grid.addWidget(self.check_other, 2, 1, 1, 3)
+        grid.addWidget(self.has_next, 3, 1, 1, 3)
+        grid.addWidget(QLabel("Wait up to"), 4, 0)
+        grid.addWidget(self.step_timeout, 4, 1)
+        grid.addWidget(QLabel("Match threshold"), 4, 2)
+        grid.addWidget(self.threshold, 4, 3)
         grid.setColumnStretch(4, 1)
         settings.addLayout(grid)
+
+        self.step_preview_box = QWidget()
+        preview_outer = QVBoxLayout(self.step_preview_box)
+        preview_outer.setContentsMargins(0, 4, 0, 0)
+        preview_outer.setSpacing(6)
+        preview_hint = QLabel(
+            "Selected step images (draw a box on the screenshot above to replace one, then click Update selected step):"
+        )
+        preview_hint.setObjectName("hint")
+        preview_hint.setWordWrap(True)
+        preview_outer.addWidget(preview_hint)
+        preview_row = QHBoxLayout()
+        preview_row.setSpacing(12)
+        self.step_preview_labels: dict[str, QLabel] = {}
+        self.step_preview_cards: dict[str, QWidget] = {}
+        for role, label_text in ROLE_LABELS.items():
+            tile = QWidget()
+            tile_layout = QVBoxLayout(tile)
+            tile_layout.setContentsMargins(0, 0, 0, 0)
+            tile_layout.setSpacing(2)
+            caption = QLabel(label_text)
+            caption.setObjectName("hint")
+            thumb = QLabel()
+            thumb.setFixedSize(96, 56)
+            thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            thumb.setStyleSheet(
+                "border: 1px solid #555555; border-radius: 4px; background: #181818;"
+            )
+            tile_layout.addWidget(caption)
+            tile_layout.addWidget(thumb)
+            tile.hide()
+            self.step_preview_labels[role] = thumb
+            self.step_preview_cards[role] = tile
+            preview_row.addWidget(tile)
+        preview_row.addStretch()
+        preview_outer.addLayout(preview_row)
+        self.step_preview_box.hide()
+        settings.addWidget(self.step_preview_box)
+
         step_buttons = QHBoxLayout()
         self.add_button = QPushButton("Add step")
         self.add_button.setObjectName("primaryButton")
@@ -970,11 +1013,50 @@ class FlowBuilderPage(QWidget):
         validate_box(rect, (self.image.shape[1], self.image.shape[0]))
         return encode_png(crop(self.image, rect))
 
-    def _build_step(self, number: int) -> tuple[VisualStep, dict[str, bytes]]:
+    def _load_template_bytes(self, name: str) -> bytes | None:
+        if name in self.pending_images:
+            return self.pending_images[name]
+        try:
+            for record in self.templates.list():
+                if record.name == name and (
+                    self.draft is None or record.category == self.draft.flow_id
+                ):
+                    return record.path.read_bytes()
+        except OSError:
+            pass
+        return None
+
+    def _refresh_step_previews(self, step: VisualStep | None) -> None:
+        if self.draft is None or step is None or step.kind == "wait":
+            self.step_preview_box.hide()
+            return
+        names = step_templates(self.draft.flow_id, step)
+        any_shown = False
+        for role, tile in self.step_preview_cards.items():
+            name = names.get(role)
+            data = self._load_template_bytes(name) if name else None
+            if data:
+                pixmap = QPixmap.fromImage(QImage.fromData(data))
+                self.step_preview_labels[role].setPixmap(
+                    pixmap.scaled(
+                        92,
+                        52,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                tile.show()
+                any_shown = True
+            else:
+                self.step_preview_labels[role].clear()
+                tile.hide()
+        self.step_preview_box.setVisible(any_shown)
+
+    def _build_step(
+        self, number: int, existing: VisualStep | None = None
+    ) -> tuple[VisualStep, dict[str, bytes]]:
         if self.draft is None:
             raise ValueError("Create or open a flow first.")
-        if self.image is None:
-            raise ValueError("Open a screenshot first.")
         point_mode = self.mode_point.isChecked()
         step = VisualStep(
             number=number,
@@ -983,21 +1065,59 @@ class FlowBuilderPage(QWidget):
             threshold=round(self.threshold.value(), 2),
             has_check=self.check_other.isChecked() and not point_mode,
             has_next=self.has_next.isChecked(),
+            label=self.step_name.text().strip(),
         )
-        crops: dict[Role, bytes] = {}
-        target = self._crop_png("target")
-        if point_mode:
-            step.point = box_center(*self.boxes["target"])
-            crops["check"] = (
-                self._crop_png("check") if self.check_other.isChecked() else target
-            )
-        else:
-            crops["target"] = target
-            if step.has_check:
-                crops["check"] = self._crop_png("check")
-        if step.has_next:
-            crops["next"] = self._crop_png("next")
         names = step_templates(self.draft.flow_id, step)
+
+        def crop_or_keep(role: Role, fallback_role: Role | None = None) -> bytes:
+            if role in self.boxes:
+                if self.image is None:
+                    raise ValueError("Open a screenshot first.")
+                return self._crop_png(role)
+            if existing is not None:
+                existing_name = names.get(role)
+                if existing_name:
+                    kept = self._load_template_bytes(existing_name)
+                    if kept is not None:
+                        return kept
+                if fallback_role is not None:
+                    old_names = step_templates(self.draft.flow_id, existing)
+                    fallback_name = old_names.get(fallback_role)
+                    if fallback_name:
+                        kept = self._load_template_bytes(fallback_name)
+                        if kept is not None:
+                            return kept
+            if self.image is None:
+                raise ValueError("Open a screenshot first.")
+            return self._crop_png(role)
+
+        crops: dict[Role, bytes] = {}
+        if point_mode:
+            if "target" in self.boxes:
+                if self.image is None:
+                    raise ValueError("Open a screenshot first.")
+                target = self._crop_png("target")
+                step.point = box_center(*self.boxes["target"])
+            elif existing is not None and existing.point is not None:
+                step.point = existing.point
+                target = None
+            else:
+                if self.image is None:
+                    raise ValueError("Open a screenshot first.")
+                target = self._crop_png("target")
+                step.point = box_center(*self.boxes["target"])
+            if self.check_other.isChecked() and "check" in self.boxes:
+                crops["check"] = self._crop_png("check")
+            elif target is not None and not self.check_other.isChecked():
+                crops["check"] = target
+            else:
+                crops["check"] = crop_or_keep("check", fallback_role="target")
+        else:
+            crops["target"] = crop_or_keep("target")
+            if step.has_check:
+                crops["check"] = crop_or_keep("check")
+        if step.has_next:
+            crops["next"] = crop_or_keep("next")
         return step, {names[role]: data for role, data in crops.items()}
 
     def add_step(self) -> None:
@@ -1024,28 +1144,28 @@ class FlowBuilderPage(QWidget):
             notify(self, "Select a step to update.", "warning", status=self.status)
             return
         current = self.draft.items[index]
-        if not isinstance(current, VisualStep) or current.kind == "wait":
+        if not isinstance(current, VisualStep):
             notify(
                 self,
-                "Only tap steps made here can be updated from an image.",
+                "Steps not made here cannot be updated.",
                 "warning",
                 status=self.status,
             )
             return
-        if not self.boxes:
-            current.timeout = self.step_timeout.value()
-            current.threshold = round(self.threshold.value(), 2)
+        if current.kind == "wait":
+            current.seconds = self.wait_seconds.value()
+            current.label = self.step_name.text().strip()
             self.dirty = True
             self._render_steps(index)
             notify(
                 self,
-                f"Step {current.number:02d} settings updated; images kept. Save to keep it.",
+                f"Wait step {current.number:02d} updated. Save to keep it.",
                 "success",
                 status=self.status,
             )
             return
         try:
-            step, images = self._build_step(current.number)
+            step, images = self._build_step(current.number, existing=current)
         except ValueError as exc:
             notify(self, str(exc), "warning", status=self.status)
             return
@@ -1057,6 +1177,7 @@ class FlowBuilderPage(QWidget):
         self.draft.items[index] = step
         self.dirty = True
         self._render_steps(index)
+        self._refresh_step_previews(step)
         notify(
             self,
             f"Step {current.number:02d} updated. Save to keep it.",
@@ -1066,12 +1187,17 @@ class FlowBuilderPage(QWidget):
 
     def _step_selected(self, index: int) -> None:
         if self.draft is None or not 0 <= index < len(self.draft.items):
+            self._refresh_step_previews(None)
             return
         item = self.draft.items[index]
         if not isinstance(item, VisualStep):
+            self.step_name.clear()
+            self._refresh_step_previews(None)
             return
+        self.step_name.setText(item.label)
         if item.kind == "wait":
             self.wait_seconds.setValue(item.seconds)
+            self._refresh_step_previews(None)
             return
         (self.mode_point if item.kind == "tap_point" else self.mode_image).setChecked(
             True
@@ -1080,6 +1206,7 @@ class FlowBuilderPage(QWidget):
         self.has_next.setChecked(item.has_next)
         self.step_timeout.setValue(item.timeout)
         self.threshold.setValue(item.threshold)
+        self._refresh_step_previews(item)
 
     def add_wait(self, seconds: float) -> None:
         if self.draft is None:
@@ -1090,7 +1217,14 @@ class FlowBuilderPage(QWidget):
         except ValueError as exc:
             notify(self, str(exc), "warning", status=self.status)
             return
-        self.draft.items.append(VisualStep(number=number, kind="wait", seconds=seconds))
+        self.draft.items.append(
+            VisualStep(
+                number=number,
+                kind="wait",
+                seconds=seconds,
+                label=self.step_name.text().strip(),
+            )
+        )
         self.dirty = True
         self._render_steps(len(self.draft.items) - 1)
 
@@ -1164,16 +1298,25 @@ class FlowBuilderPage(QWidget):
                 row = QListWidgetItem(text)
                 row.setForeground(QColor("#8193a2"))
             elif item.kind == "wait":
-                row = QListWidgetItem(f"{item.number:02d} · Wait {item.seconds:g} s")
+                detail = f"Wait {item.seconds:g} s"
+                text = (
+                    f"{item.number:02d} · {item.label} ({detail})"
+                    if item.label
+                    else f"{item.number:02d} · {detail}"
+                )
+                row = QListWidgetItem(text)
             else:
                 if item.kind == "tap_image":
-                    text = f"{item.number:02d} · Tap image"
+                    detail = "Tap image"
                 else:
-                    text = (
-                        f"{item.number:02d} · Tap at {item.point[0]}, {item.point[1]}"
-                    )
+                    detail = f"Tap at {item.point[0]}, {item.point[1]}"
                 if item.has_next:
-                    text += " → next screen"
+                    detail += " → next screen"
+                text = (
+                    f"{item.number:02d} · {item.label} ({detail})"
+                    if item.label
+                    else f"{item.number:02d} · {detail}"
+                )
                 row = QListWidgetItem(self._thumbnail(item), text)
             row.setData(Qt.ItemDataRole.UserRole, item)
             self.step_list.addItem(row)

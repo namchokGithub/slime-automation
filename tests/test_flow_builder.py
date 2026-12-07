@@ -131,3 +131,13 @@ def test_required_templates():
         flow_id="f",
     )
     assert required_templates(flow) == {"f__s01_target", "f__s01_next", "f__s02_check"}
+
+
+def test_step_labels_roundtrip():
+    flow = draft(
+        VisualStep(number=1, kind="tap_image", label="Open Daily"),
+        VisualStep(number=2, kind="wait", seconds=2.5, label="Wait load"),
+        flow_id="labeled",
+    )
+    parsed = from_workflow(Workflow.model_validate(to_workflow_data(flow)))
+    assert [item.label for item in parsed.items] == ["Open Daily", "Wait load"]

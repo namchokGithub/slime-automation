@@ -31,6 +31,7 @@ class VisualStep:
     point: tuple[int, int] | None = None
     has_check: bool = False
     has_next: bool = False
+    label: str = ""
 
 
 @dataclass
@@ -94,10 +95,16 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
     if not 1 <= step.number <= MAX_NUMBER:
         raise ValueError(f"Step number must be between 1 and {MAX_NUMBER}.")
     prefix = f"s{step.number:02d}"
+    label = step.label.strip()
     if step.kind == "wait":
-        return [
-            {"id": f"{prefix}_delay", "action": "wait", "seconds": float(step.seconds)}
-        ]
+        delay: dict = {
+            "id": f"{prefix}_delay",
+            "action": "wait",
+            "seconds": float(step.seconds),
+        }
+        if label:
+            delay["name"] = label
+        return [delay]
     if not SCREEN_THRESHOLD <= step.threshold <= 1:
         raise ValueError("Threshold must be between 0.80 and 1.00.")
     names = step_templates(flow_id, step)
@@ -142,6 +149,8 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
         raise ValueError(f"Unknown step kind: {step.kind}")
     if "next" in names:
         tap["expected_next"] = names["next"]
+    if label:
+        tap["name"] = label
     return [wait, tap]
 
 
@@ -168,7 +177,7 @@ def to_workflow_data(draft: FlowDraft) -> dict:
 
 
 def _plain(step) -> bool:
-    return step.name == "" and getattr(step, "roi", None) is None
+    return getattr(step, "roi", None) is None
 
 
 def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
@@ -180,6 +189,7 @@ def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
         isinstance(wait, WaitFor)
         and _plain(wait)
         and _plain(tap)
+        and wait.name in ("", tap.name)
         and wait.retry_limit == 0
         and wait.timeout == tap.timeout
         and tap.expected_next in (None, names["next"])
@@ -199,6 +209,7 @@ def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
                 threshold=tap.threshold,
                 has_check=tap.expected_state == names["check"],
                 has_next=has_next,
+                label=tap.name,
             )
     elif isinstance(tap, Tap) and (
         wait.template == tap.expected_state == names["check"]
@@ -210,6 +221,7 @@ def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
             timeout=tap.timeout,
             point=(tap.x, tap.y),
             has_next=has_next,
+            label=tap.name,
         )
     return None
 
@@ -224,10 +236,12 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
         parsed: VisualStep | None = None
         consumed = 1
         if match and match.group(2) == "delay" and isinstance(step, Wait):
-            if step.name == "":
-                parsed = VisualStep(
-                    number=int(match.group(1)), kind="wait", seconds=step.seconds
-                )
+            parsed = VisualStep(
+                number=int(match.group(1)),
+                kind="wait",
+                seconds=step.seconds,
+                label=step.name,
+            )
         elif match and match.group(2) == "wait" and index + 1 < len(steps):
             number = int(match.group(1))
             follower = steps[index + 1]

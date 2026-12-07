@@ -362,3 +362,38 @@ def test_elapsed_shows_time_limit(page):
     page.flow_timeout.setValue(120)
     page._tick()
     assert "/ 120 s" in page.elapsed.text()
+
+
+def test_edit_wait_step_and_step_name_and_preview_images(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    page.step_name.setText("Pause")
+    page.add_wait(1.5)
+    assert page.draft.items[0].label == "Pause"
+    assert "Pause" in page.step_list.item(0).text()
+
+    page.step_list.setCurrentRow(0)
+    page.wait_seconds.setValue(4.0)
+    page.step_name.setText("Long pause")
+    page.update_step()
+    assert page.draft.items[0].seconds == 4.0
+    assert page.draft.items[0].label == "Long pause"
+
+    page.step_name.setText("Tap Start")
+    page.set_box("target", (20, 20, 60, 40))
+    page.has_next.setChecked(True)
+    page.set_box("next", (100, 100, 60, 40))
+    page.add_step()
+    page.step_list.setCurrentRow(1)
+    assert not page.step_preview_box.isHidden()
+    assert not page.step_preview_cards["target"].isHidden()
+    assert not page.step_preview_cards["next"].isHidden()
+
+    # Replace only target box while keeping existing next image
+    old_next = page.pending_images["daily__s02_next"]
+    page.boxes = {}
+    page.set_box("target", (40, 40, 60, 40))
+    page.step_name.setText("Tap Start 2")
+    page.update_step()
+    assert page.draft.items[1].label == "Tap Start 2"
+    assert page.pending_images["daily__s02_next"] == old_next
