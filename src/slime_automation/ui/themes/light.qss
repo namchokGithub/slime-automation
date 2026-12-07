@@ -41,7 +41,8 @@ QPushButton#dangerButton:hover { background: #B3271A; }
 QPushButton#dangerButton:disabled { background: #F5F5F5; color: #A0A0A0; border-color: #E5E5E5; }
 
 /* Inputs */
-QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: #FFFFFF; border: 1px solid #E5E5E5; border-bottom: 1px solid #C4C4C4; border-radius: 4px; padding: 5px 8px; min-height: 20px; color: #1B1B1B; selection-background-color: #005FB8; selection-color: #FFFFFF; }
+QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: #FFFFFF; border: 1px solid #E5E5E5; border-bottom: 1px solid #C4C4C4; border-radius: 4px; padding: 5px 8px; min-height: 20px; color: #1B1B1B; }
+QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit { selection-background-color: #005FB8; selection-color: #FFFFFF; }
 QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover { background: #F9F9F9; }
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus { background: #FFFFFF; border-bottom: 2px solid #005FB8; }
 QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QPlainTextEdit:disabled { background: #F5F5F5; color: #A0A0A0; border-color: #E5E5E5; }
@@ -52,10 +53,12 @@ QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-butto
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url({icons}/chevron-up-light.svg); width: 10px; height: 10px; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url({icons}/chevron-down-light.svg); width: 10px; height: 10px; }
 QSpinBox::up-arrow:disabled, QSpinBox::down-arrow:disabled, QDoubleSpinBox::up-arrow:disabled, QDoubleSpinBox::down-arrow:disabled { image: none; }
-QComboBox { padding-right: 28px; }
+QComboBox { padding-right: 28px; selection-background-color: #E0E6EE; selection-color: #1B1B1B; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 26px; border: none; background: transparent; }
 QComboBox::down-arrow { image: url({icons}/chevron-down-light.svg); width: 10px; height: 10px; }
-QComboBox QAbstractItemView { background: #FFFFFF; color: #1B1B1B; border: 1px solid #E5E5E5; border-radius: 6px; padding: 4px; outline: none; selection-background-color: #E0E6EE; selection-color: #1B1B1B; }
+QComboBox QAbstractItemView { background: #FFFFFF; color: #1B1B1B; border: 1px solid #D0D0D0; border-radius: 0px; padding: 4px; outline: none; selection-background-color: #E0E6EE; selection-color: #1B1B1B; }
+QComboBox QAbstractItemView::item { padding: 6px 8px; min-height: 22px; border-radius: 4px; color: #1B1B1B; background: transparent; }
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected { background: #E0E6EE; color: #1B1B1B; }
 
 /* Checks and radios */
 QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
