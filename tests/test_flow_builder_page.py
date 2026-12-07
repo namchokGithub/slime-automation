@@ -422,3 +422,11 @@ def test_condition_step_add_save_reload_and_edit(page):
     assert len(page.cond_then) == 1
     assert len(page.cond_else) == 1
     assert not page.step_preview_cards["check"].isHidden()
+
+    # Switching flows resets editor state and boxes
+    page.new_flow("fresh", "Fresh")
+    assert page.cond_then == []
+    assert page.cond_else == []
+    assert page.step_name.text() == ""
+    assert page.boxes == {}
+    assert page.step_preview_box.isHidden()

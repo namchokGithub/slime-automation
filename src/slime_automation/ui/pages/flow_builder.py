@@ -557,11 +557,9 @@ class FlowBuilderPage(QWidget):
             caption = QLabel(label_text)
             caption.setObjectName("hint")
             thumb = QLabel()
+            thumb.setObjectName("stepPreviewThumb")
             thumb.setFixedSize(96, 56)
             thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            thumb.setStyleSheet(
-                "border: 1px solid #555555; border-radius: 4px; background: #181818;"
-            )
             tile_layout.addWidget(caption)
             tile_layout.addWidget(thumb)
             tile.hide()
@@ -613,6 +611,12 @@ class FlowBuilderPage(QWidget):
             self.target_width,
             self.target_height,
             self.device_size_button,
+            self.step_name,
+            self.mode_image,
+            self.mode_point,
+            self.mode_condition,
+            self.edit_then_button,
+            self.edit_else_button,
             self.add_button,
             self.update_button,
         ]
@@ -739,6 +743,7 @@ class FlowBuilderPage(QWidget):
         self.expected = None
         self.pending_images = {}
         self.dirty = True
+        self._reset_step_editor()
         self.flow_timeout.setValue(self.draft.timeout)
         self._show_unsaved_in_select()
         self._render_steps()
@@ -763,6 +768,7 @@ class FlowBuilderPage(QWidget):
         self.expected = expected
         self.pending_images = {}
         self.dirty = False
+        self._reset_step_editor()
         self.flow_timeout.setValue(self.draft.timeout)
         self._remove_unsaved_from_select()
         index = self.flow_select.findData(str(path))
@@ -1013,6 +1019,22 @@ class FlowBuilderPage(QWidget):
 
     # ----- boxes and steps ------------------------------------------------------
 
+    def _clear_boxes(self) -> None:
+        if self.view is not None:
+            scene = self.view.scene()
+            for item in self.box_items.values():
+                scene.removeItem(item)
+        self.boxes = {}
+        self.box_items = {}
+
+    def _reset_step_editor(self) -> None:
+        self._clear_boxes()
+        self.step_name.clear()
+        self.cond_then = []
+        self.cond_else = []
+        self._update_branch_labels()
+        self._refresh_step_previews(None)
+
     def set_box(self, role: str, rect: Rect) -> None:
         self.boxes[role] = tuple(int(v) for v in rect)
         if self.view is None:
@@ -1215,6 +1237,7 @@ class FlowBuilderPage(QWidget):
         self.draft.items.append(step)
         self.pending_images.update(images)
         self.dirty = True
+        self._clear_boxes()
         self._render_steps(len(self.draft.items) - 1)
         notify(
             self,
@@ -1261,6 +1284,7 @@ class FlowBuilderPage(QWidget):
         self.pending_images.update(images)
         self.draft.items[index] = step
         self.dirty = True
+        self._clear_boxes()
         self._render_steps(index)
         self._refresh_step_previews(step)
         notify(
@@ -1271,6 +1295,7 @@ class FlowBuilderPage(QWidget):
         )
 
     def _step_selected(self, index: int) -> None:
+        self._clear_boxes()
         if self.draft is None or not 0 <= index < len(self.draft.items):
             self._refresh_step_previews(None)
             return
@@ -1425,6 +1450,8 @@ class FlowBuilderPage(QWidget):
             self.step_list.addItem(row)
         if select >= 0:
             self.step_list.setCurrentRow(select)
+        else:
+            self._refresh_step_previews(None)
 
     # ----- running (live) -------------------------------------------------------
 

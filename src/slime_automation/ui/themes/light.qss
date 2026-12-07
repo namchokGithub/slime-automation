@@ -71,6 +71,7 @@ QRadioButton::indicator:checked { border: none; width: 18px; height: 18px; image
 /* Lists and tables */
 QListWidget#stepList { background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 6px; margin-top: 0; padding: 4px; }
 QListWidget#stepList::item { padding: 6px 8px; border-left: 3px solid transparent; }
+QLabel#stepPreviewThumb { background: #F5F5F5; border: 1px solid #D0D0D0; border-radius: 4px; }
 QWidget#workflowsPage QListWidget { margin-top: 0; }
 QWidget#workflowsPage QListWidget::item { padding: 9px 12px; }
 QTableWidget { background: #FFFFFF; alternate-background-color: #E4E4E4; gridline-color: #E5E5E5; selection-background-color: #E0E6EE; selection-color: #1B1B1B; border: 1px solid #E5E5E5; border-radius: 6px; }
