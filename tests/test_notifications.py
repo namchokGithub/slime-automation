@@ -68,20 +68,23 @@ def test_durations():
     assert DURATIONS["info"] == 4000
     assert DURATIONS["success"] == 4000
     assert DURATIONS["warning"] == 6000
-    assert DURATIONS["error"] is None
+    assert DURATIONS["error"] == 8000
 
 
-def test_error_stays_and_others_expire(window):
+def test_all_levels_expire(window):
     app, _, child, host = window
     notify(child, "Broken", "error")
     notify(child, "Fine", "info")
     info = next(bar for bar in host.bars() if bar.level == "info")
     error = next(bar for bar in host.bars() if bar.level == "error")
-    assert not error.timer.isActive()
+    assert error.timer.isActive()
     assert info.timer.isActive()
     info.timer.timeout.emit()
     app.processEvents()
     assert [bar.level for bar in host.bars()] == ["error"]
+    error.timer.timeout.emit()
+    app.processEvents()
+    assert host.bars() == []
 
 
 def test_hover_pauses_timer(window):

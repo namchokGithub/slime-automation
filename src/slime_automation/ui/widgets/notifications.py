@@ -18,11 +18,11 @@ from slime_automation.ui.style import THEMES
 
 Level = Literal["info", "success", "warning", "error"]
 
-DURATIONS: dict[str, int | None] = {
+DURATIONS: dict[str, int] = {
     "info": 4000,
     "success": 4000,
     "warning": 6000,
-    "error": None,
+    "error": 8000,
 }
 MAX_VISIBLE = 3
 BAR_WIDTH = 380
@@ -81,14 +81,13 @@ class InfoBar(QFrame):
         self.restart()
 
     def restart(self) -> None:
-        duration = DURATIONS[self.level]
-        if duration is not None:
-            self.timer.start(duration)
+        self.timer.start(DURATIONS[self.level])
 
     def repeat(self) -> None:
         self.count += 1
         self.message.setText(f"{self.text}  (×{self.count})")
-        self.restart()
+        if not self.underMouse():
+            self.restart()
 
     def pause(self) -> None:
         self.timer.stop()
@@ -164,14 +163,14 @@ class NotificationHost(QWidget):
             return
         width = min(BAR_WIDTH, max(200, parent.width() - 32))
         self.setFixedWidth(width)
-        self.show()
+        self.move(parent.width() - width - 16, self.top_margin)
         for bar in self._bars:
             bar.show()
             bar.ensurePolished()
         self._layout.invalidate()
         # adjustSize() ignores word-wrapped height-for-width, so size explicitly.
         self.setFixedHeight(self._layout.totalHeightForWidth(width))
-        self.move(parent.width() - width - 16, self.top_margin)
+        self.show()
         self.raise_()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
