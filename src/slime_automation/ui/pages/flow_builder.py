@@ -71,6 +71,7 @@ from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
 from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
 from slime_automation.ui.dialogs.normalize_image import NormalizeImageDialog
+from slime_automation.ui.dialogs.step_order import StepOrderDialog
 from slime_automation.ui.dialogs.template_editor import CropView
 from slime_automation.ui.pages.devices import AdbWorker
 from slime_automation.ui.pages.settings import (
@@ -272,6 +273,8 @@ class FlowBuilderPage(QWidget):
         self.image: NDArray[np.uint8] | None = None
         self.boxes: dict[str, Rect] = {}
         self.box_items: dict[str, object] = {}
+        self.cond_then: list[dict] = []
+        self.cond_else: list[dict] = []
         self.dirty = False
         self.adb_worker: AdbWorker | None = None
         self.view: CropView | None = None
@@ -479,12 +482,27 @@ class FlowBuilderPage(QWidget):
         self.step_name.setPlaceholderText("Optional step name (e.g. Open Daily)")
         self.mode_image = QRadioButton("Find image, tap it")
         self.mode_point = QRadioButton("Tap box centre")
+        self.mode_condition = QRadioButton("If image found")
         self.mode_image.setChecked(True)
         self.mode_group = QButtonGroup(self)
         self.mode_group.addButton(self.mode_image)
         self.mode_group.addButton(self.mode_point)
+        self.mode_group.addButton(self.mode_condition)
+        self.mode_group.buttonToggled.connect(self._mode_changed)
         self.check_other = QCheckBox("Check a different area before tapping")
         self.has_next = QCheckBox("Wait for a next-screen area after tapping")
+        self.condition_box = QWidget()
+        cond_layout = QHBoxLayout(self.condition_box)
+        cond_layout.setContentsMargins(0, 0, 0, 0)
+        cond_layout.setSpacing(8)
+        self.edit_then_button = QPushButton("Then: 0 step(s) · Edit")
+        self.edit_then_button.clicked.connect(lambda: self._edit_branch("then"))
+        self.edit_else_button = QPushButton("Else: 0 step(s) · Edit")
+        self.edit_else_button.clicked.connect(lambda: self._edit_branch("else"))
+        cond_layout.addWidget(self.edit_then_button)
+        cond_layout.addWidget(self.edit_else_button)
+        cond_layout.addStretch()
+        self.condition_box.hide()
         self.step_timeout = QDoubleSpinBox()
         self.step_timeout.setLocale(QLocale.c())
         self.step_timeout.setRange(0.5, 3600)
@@ -499,19 +517,21 @@ class FlowBuilderPage(QWidget):
             spin.setMinimumWidth(110)
         grid.addWidget(QLabel("Step name"), 0, 0)
         grid.addWidget(self.step_name, 0, 1, 1, 4)
-        grid.addWidget(QLabel("Tap mode"), 1, 0)
+        grid.addWidget(QLabel("Step mode"), 1, 0)
         modes = QHBoxLayout()
-        modes.setSpacing(20)
+        modes.setSpacing(16)
         modes.addWidget(self.mode_image)
         modes.addWidget(self.mode_point)
+        modes.addWidget(self.mode_condition)
         modes.addStretch()
         grid.addLayout(modes, 1, 1, 1, 4)
         grid.addWidget(self.check_other, 2, 1, 1, 3)
         grid.addWidget(self.has_next, 3, 1, 1, 3)
-        grid.addWidget(QLabel("Wait up to"), 4, 0)
-        grid.addWidget(self.step_timeout, 4, 1)
-        grid.addWidget(QLabel("Match threshold"), 4, 2)
-        grid.addWidget(self.threshold, 4, 3)
+        grid.addWidget(self.condition_box, 4, 1, 1, 4)
+        grid.addWidget(QLabel("Wait up to"), 5, 0)
+        grid.addWidget(self.step_timeout, 5, 1)
+        grid.addWidget(QLabel("Match threshold"), 5, 2)
+        grid.addWidget(self.threshold, 5, 3)
         grid.setColumnStretch(4, 1)
         settings.addLayout(grid)
 
@@ -1052,11 +1072,76 @@ class FlowBuilderPage(QWidget):
                 tile.hide()
         self.step_preview_box.setVisible(any_shown)
 
+    def _mode_changed(self, *_args) -> None:
+        is_cond = self.mode_condition.isChecked()
+        self.condition_box.setVisible(is_cond)
+        self.check_other.setVisible(not is_cond)
+        self.has_next.setVisible(not is_cond)
+        self.step_timeout.setEnabled(not is_cond)
+
+    def _update_branch_labels(self) -> None:
+        self.edit_then_button.setText(f"Then: {len(self.cond_then)} step(s) · Edit")
+        self.edit_else_button.setText(f"Else: {len(self.cond_else)} step(s) · Edit")
+
+    def _edit_branch(self, branch: str) -> None:
+        current = self.cond_then if branch == "then" else self.cond_else
+        template_names = set(self.pending_images.keys())
+        workflow_ids: set[str] = set()
+        try:
+            template_names.update(t.name for t in self.templates.list())
+            workflow_ids.update(
+                e.workflow.id for e in self.workflows.list() if e.workflow
+            )
+        except OSError:
+            pass
+        dialog = StepOrderDialog(
+            current,
+            self,
+            allow_empty=True,
+            template_names=sorted(template_names),
+            workflow_ids=sorted(workflow_ids),
+        )
+        dialog.setWindowTitle("Then steps" if branch == "then" else "Else steps")
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            if branch == "then":
+                self.cond_then = dialog.steps()
+            else:
+                self.cond_else = dialog.steps()
+            self._update_branch_labels()
+
     def _build_step(
         self, number: int, existing: VisualStep | None = None
     ) -> tuple[VisualStep, dict[str, bytes]]:
         if self.draft is None:
             raise ValueError("Create or open a flow first.")
+        if self.mode_condition.isChecked():
+            step = VisualStep(
+                number=number,
+                kind="condition",
+                threshold=round(self.threshold.value(), 2),
+                label=self.step_name.text().strip(),
+                then_steps=list(self.cond_then),
+                else_steps=list(self.cond_else),
+            )
+            names = step_templates(self.draft.flow_id, step)
+            if "check" in self.boxes:
+                if self.image is None:
+                    raise ValueError("Open a screenshot first.")
+                check_data = self._crop_png("check")
+            elif "target" in self.boxes:
+                if self.image is None:
+                    raise ValueError("Open a screenshot first.")
+                check_data = self._crop_png("target")
+            elif existing is not None:
+                kept = self._load_template_bytes(names["check"])
+                if kept is None:
+                    raise ValueError("Draw the condition image box first.")
+                check_data = kept
+            else:
+                if self.image is None:
+                    raise ValueError("Open a screenshot first.")
+                raise ValueError("Draw the condition image box first.")
+            return step, {names["check"]: check_data}
         point_mode = self.mode_point.isChecked()
         step = VisualStep(
             number=number,
@@ -1199,6 +1284,14 @@ class FlowBuilderPage(QWidget):
             self.wait_seconds.setValue(item.seconds)
             self._refresh_step_previews(None)
             return
+        if item.kind == "condition":
+            self.mode_condition.setChecked(True)
+            self.cond_then = list(item.then_steps)
+            self.cond_else = list(item.else_steps)
+            self._update_branch_labels()
+            self.threshold.setValue(item.threshold)
+            self._refresh_step_previews(item)
+            return
         (self.mode_point if item.kind == "tap_point" else self.mode_image).setChecked(
             True
         )
@@ -1305,6 +1398,16 @@ class FlowBuilderPage(QWidget):
                     else f"{item.number:02d} · {detail}"
                 )
                 row = QListWidgetItem(text)
+            elif item.kind == "condition":
+                detail = (
+                    f"If image · Then {len(item.then_steps)} / Else {len(item.else_steps)}"
+                )
+                text = (
+                    f"{item.number:02d} · {item.label} ({detail})"
+                    if item.label
+                    else f"{item.number:02d} · {detail}"
+                )
+                row = QListWidgetItem(self._thumbnail(item), text)
             else:
                 if item.kind == "tap_image":
                     detail = "Tap image"
@@ -1473,12 +1576,24 @@ class FlowBuilderPage(QWidget):
             notify(self, f"Cannot test: {exc}", "error", status=self.status)
             return
         names = set(step_templates(self.draft.flow_id, item).values())
+        if item.kind == "condition":
+            def _collect_refs(steps: list[dict]) -> None:
+                for sub in steps:
+                    for key in ("template", "expected_state", "expected_next"):
+                        if isinstance(sub.get(key), str):
+                            names.add(sub[key])
+                    for key in ("steps", "then", "otherwise"):
+                        if isinstance(sub.get(key), list):
+                            _collect_refs(sub[key])
+
+            _collect_refs(item.then_steps)
+            _collect_refs(item.else_steps)
         pending = {n: d for n, d in self.pending_images.items() if n in names}
         try:
             saved = {
                 t.name: t.path
                 for t in self.templates.list()
-                if t.name in names - pending.keys() and t.category == self.draft.flow_id
+                if t.name in names - pending.keys()
             }
         except OSError as exc:
             notify(self, f"Cannot read templates: {exc}", "error", status=self.status)

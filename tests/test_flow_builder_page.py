@@ -397,3 +397,28 @@ def test_edit_wait_step_and_step_name_and_preview_images(page):
     page.update_step()
     assert page.draft.items[1].label == "Tap Start 2"
     assert page.pending_images["daily__s02_next"] == old_next
+
+
+def test_condition_step_add_save_reload_and_edit(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("cond_ui", "Cond UI")
+    page.mode_condition.setChecked(True)
+    assert not page.condition_box.isHidden()
+    assert not page.step_timeout.isEnabled()
+    page.step_name.setText("Retry available")
+    page.cond_then = [{"id": "w1", "action": "wait", "seconds": 1.0}]
+    page.cond_else = [{"id": "s1", "action": "stop"}]
+    page._update_branch_labels()
+    page.set_box("check", (30, 30, 80, 40))
+    page.add_step()
+    assert "Retry available" in page.step_list.item(0).text()
+    assert "Then 1 / Else 1" in page.step_list.item(0).text()
+    assert page.save() is True
+
+    path = page.entry_path
+    page.open_flow(path)
+    page.step_list.setCurrentRow(0)
+    assert page.mode_condition.isChecked()
+    assert len(page.cond_then) == 1
+    assert len(page.cond_else) == 1
+    assert not page.step_preview_cards["check"].isHidden()

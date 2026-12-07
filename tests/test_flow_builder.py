@@ -141,3 +141,27 @@ def test_step_labels_roundtrip():
     )
     parsed = from_workflow(Workflow.model_validate(to_workflow_data(flow)))
     assert [item.label for item in parsed.items] == ["Open Daily", "Wait load"]
+
+
+def test_condition_step_roundtrip_and_templates():
+    flow = draft(
+        VisualStep(
+            number=1,
+            kind="condition",
+            threshold=0.85,
+            label="Check retry",
+            then_steps=[{"id": "wait_ok", "action": "wait", "seconds": 1.0}],
+            else_steps=[{"id": "stop_done", "action": "stop"}],
+        ),
+        flow_id="cond_flow",
+    )
+    assert required_templates(flow) == {"cond_flow__s01_check"}
+    wf = Workflow.model_validate(to_workflow_data(flow))
+    parsed = from_workflow(wf)
+    (step,) = parsed.items
+    assert isinstance(step, VisualStep)
+    assert step.kind == "condition"
+    assert step.label == "Check retry"
+    assert step.threshold == 0.85
+    assert len(step.then_steps) == 1
+    assert len(step.else_steps) == 1

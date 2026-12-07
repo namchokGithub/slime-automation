@@ -9,16 +9,23 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from slime_automation.engine.models import Tap, TapTemplate, Wait, WaitFor, Workflow
+from slime_automation.engine.models import (
+    Condition,
+    Tap,
+    TapTemplate,
+    Wait,
+    WaitFor,
+    Workflow,
+)
 
 FLOW_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 SCREEN_THRESHOLD = 0.8
 MAX_NUMBER = 99
 
 Role = Literal["target", "check", "next"]
-StepKind = Literal["tap_image", "tap_point", "wait"]
+StepKind = Literal["tap_image", "tap_point", "wait", "condition"]
 
-_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay)$")
+_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond)$")
 
 
 @dataclass
@@ -32,6 +39,8 @@ class VisualStep:
     has_check: bool = False
     has_next: bool = False
     label: str = ""
+    then_steps: list[dict] = field(default_factory=list)
+    else_steps: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -75,9 +84,9 @@ def step_templates(flow_id: str, step: VisualStep) -> dict[Role, str]:
         names["target"] = template_name(flow_id, step.number, "target")
         if step.has_check:
             names["check"] = template_name(flow_id, step.number, "check")
-    elif step.kind == "tap_point":
+    elif step.kind in ("tap_point", "condition"):
         names["check"] = template_name(flow_id, step.number, "check")
-    if step.kind != "wait" and step.has_next:
+    if step.kind in ("tap_image", "tap_point") and step.has_next:
         names["next"] = template_name(flow_id, step.number, "next")
     return names
 
@@ -105,6 +114,20 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
         if label:
             delay["name"] = label
         return [delay]
+    if step.kind == "condition":
+        if not SCREEN_THRESHOLD <= step.threshold <= 1:
+            raise ValueError("Threshold must be between 0.80 and 1.00.")
+        cond: dict = {
+            "id": f"{prefix}_cond",
+            "action": "condition",
+            "template": template_name(flow_id, step.number, "check"),
+            "threshold": float(step.threshold),
+            "then": list(step.then_steps),
+            "otherwise": list(step.else_steps),
+        }
+        if label:
+            cond["name"] = label
+        return [cond]
     if not SCREEN_THRESHOLD <= step.threshold <= 1:
         raise ValueError("Threshold must be between 0.80 and 1.00.")
     names = step_templates(flow_id, step)
@@ -242,6 +265,22 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
                 seconds=step.seconds,
                 label=step.name,
             )
+        elif (
+            match
+            and match.group(2) == "cond"
+            and isinstance(step, Condition)
+            and _plain(step)
+            and step.template == template_name(workflow.id, int(match.group(1)), "check")
+            and SCREEN_THRESHOLD <= step.threshold <= 1
+        ):
+            parsed = VisualStep(
+                number=int(match.group(1)),
+                kind="condition",
+                threshold=step.threshold,
+                label=step.name,
+                then_steps=[s.model_dump(mode="json") for s in step.then],
+                else_steps=[s.model_dump(mode="json") for s in step.otherwise],
+            )
         elif match and match.group(2) == "wait" and index + 1 < len(steps):
             number = int(match.group(1))
             follower = steps[index + 1]
@@ -323,4 +362,9 @@ def locked_templates(draft: FlowDraft) -> set[str]:
     for item in draft.items:
         if isinstance(item, LockedStep):
             walk(item.data)
+        elif item.kind == "condition":
+            for child in item.then_steps:
+                walk(child)
+            for child in item.else_steps:
+                walk(child)
     return names
