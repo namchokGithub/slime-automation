@@ -154,6 +154,15 @@ class WorkflowRunner:
             if self.running:
                 raise WorkflowError("This runner is already in use.")
             self.running = True
+        restore_cancelled = False
+        previous_cancelled = None
+        if (
+            hasattr(self.device, "cancelled")
+            and getattr(self.device, "cancelled", None) is None
+        ):
+            previous_cancelled = self.device.cancelled
+            self.device.cancelled = lambda: self.stopped
+            restore_cancelled = True
         try:
             try:
                 workflow = Workflow.model_validate(
@@ -192,6 +201,8 @@ class WorkflowRunner:
                             )
                     raise
         finally:
+            if restore_cancelled:
+                self.device.cancelled = previous_cancelled
             with self.control:
                 self.running = False
                 self.stopped = False
@@ -336,7 +347,17 @@ class WorkflowRunner:
                     self._check(serial, deadline)
                     with self.control:
                         epoch = self.pause_epoch
-                    if (
+                    detect_pair = getattr(self.device, "detect_pair", None)
+                    if isinstance(step, TapTemplate) and callable(detect_pair):
+                        state, target = detect_pair(
+                            serial,
+                            step.expected_state,
+                            0.8,
+                            step.template,
+                            step.threshold,
+                            tuple(step.roi) if step.roi is not None else None,
+                        )
+                    elif (
                         isinstance(step, TapTemplate)
                         and step.expected_state == step.template
                         and step.roi is None

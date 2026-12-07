@@ -47,9 +47,9 @@ class AdbVisionDevice:
             for device in self.adb.devices()
         )
 
-    def detect(
+    def _match_on_frame(
         self,
-        serial: str,
+        screenshot: NDArray[np.uint8],
         template: str,
         threshold: float,
         roi: tuple[int, int, int, int] | None = None,
@@ -57,7 +57,6 @@ class AdbVisionDevice:
         path = self.templates.get(template)
         if path is None:
             raise WorkflowError(f"Unknown template: {template}")
-        screenshot = decode_png(self.adb.screenshot(serial))
         matches = find_templates(
             screenshot,
             {template: self._load_template(path)},
@@ -68,6 +67,51 @@ class AdbVisionDevice:
             cancelled=self.cancelled,
         )
         return matches[0].center if matches else None
+
+    def detect(
+        self,
+        serial: str,
+        template: str,
+        threshold: float,
+        roi: tuple[int, int, int, int] | None = None,
+    ) -> tuple[int, int] | None:
+        if template not in self.templates:
+            raise WorkflowError(f"Unknown template: {template}")
+        screenshot = decode_png(self.adb.screenshot(serial))
+        return self._match_on_frame(screenshot, template, threshold, roi)
+
+    def detect_pair(
+        self,
+        serial: str,
+        state_template: str,
+        state_threshold: float,
+        target_template: str,
+        target_threshold: float,
+        target_roi: tuple[int, int, int, int] | None = None,
+    ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+        """Detect required screen state and tap target on one captured frame."""
+        if state_template not in self.templates:
+            raise WorkflowError(f"Unknown template: {state_template}")
+        if target_template not in self.templates:
+            raise WorkflowError(f"Unknown template: {target_template}")
+        screenshot = decode_png(self.adb.screenshot(serial))
+        if (
+            state_template == target_template
+            and target_roi is None
+            and target_threshold >= state_threshold
+        ):
+            target = self._match_on_frame(screenshot, target_template, target_threshold)
+            if target is not None or target_threshold == state_threshold:
+                return target, target
+            state = self._match_on_frame(screenshot, state_template, state_threshold)
+            return state, None
+        state = self._match_on_frame(screenshot, state_template, state_threshold)
+        if state is None or (self.cancelled and self.cancelled()):
+            return None, None
+        target = self._match_on_frame(
+            screenshot, target_template, target_threshold, target_roi
+        )
+        return state, target
 
     def _bounds(self, serial: str, *points: tuple[int, int]) -> None:
         width, height = self.adb.resolution(serial)
