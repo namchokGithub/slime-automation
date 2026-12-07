@@ -93,6 +93,7 @@ QFrame#infoBar[level="info"] { background: #F6F6F6; border: 1px solid #E5E5E5; b
 QFrame#infoBar[level="success"] { background: #DFF6DD; border: 1px solid #C4E7C0; border-radius: 6px; }
 QFrame#infoBar[level="warning"] { background: #FFF4CE; border: 1px solid #F2DFA0; border-radius: 6px; }
 QFrame#infoBar[level="error"] { background: #FDE7E9; border: 1px solid #F4C7CB; border-radius: 6px; }
-QFrame#infoBar QLabel { background: transparent; border: none; color: #1B1B1B; }
-QToolButton#infoBarClose { background: transparent; border: none; border-radius: 4px; color: #1B1B1B; padding: 2px 6px; font-size: 11px; }
+QFrame#infoBar QLabel { background: transparent; border: none; color: #1B1B1B; font-size: 13px; }
+QFrame#infoBar QLabel#infoBarCount { background: #00000014; color: #3A3A3A; font-size: 11px; font-weight: 600; border-radius: 9px; padding: 1px 6px; margin-top: 1px; }
+QToolButton#infoBarClose { background: transparent; border: none; border-radius: 4px; image: url({icons}/close-light.svg); padding: 7px; }
 QToolButton#infoBarClose:hover { background: #0000000F; }

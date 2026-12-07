@@ -4,9 +4,10 @@ import logging
 from typing import Literal
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QToolButton,
@@ -26,6 +27,22 @@ DURATIONS: dict[str, int] = {
 }
 MAX_VISIBLE = 3
 BAR_WIDTH = 380
+MAX_MESSAGE_CHARS = 220
+MAX_MESSAGE_LINES = 3
+_SHADOW_MARGINS = (8, 4, 8, 12)
+
+
+def _format_message(message: str) -> str:
+    lines = [" ".join(line.split()) for line in message.splitlines()]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+    truncated = len(lines) > MAX_MESSAGE_LINES
+    text = "\n".join(lines[:MAX_MESSAGE_LINES])
+    if len(text) > MAX_MESSAGE_CHARS:
+        text = text[: MAX_MESSAGE_CHARS - 1].rstrip()
+        truncated = True
+    return f"{text}…" if truncated else text
 
 logger = logging.getLogger("slime_automation.notifications")
 _LOG_LEVELS = {
@@ -51,30 +68,50 @@ class InfoBar(QFrame):
         self.setAccessibleName(f"{level.title()} notification")
         self.setAccessibleDescription(message)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 6, 10)
+        layout.setContentsMargins(12, 10, 8, 10)
         layout.setSpacing(10)
         icon = QLabel()
         icon.setObjectName("infoBarIcon")
         icon.setPixmap(
             QIcon(str(THEMES / "icons" / f"level-{level}.svg")).pixmap(16, 16)
         )
-        icon.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.message = QLabel(message)
+        icon.setFixedSize(16, 18)
+        icon.setContentsMargins(0, 2, 0, 0)
+        icon.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        display_text = _format_message(message)
+        self.message = QLabel(display_text)
         self.message.setObjectName("infoBarText")
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.message.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
         self.message.setWordWrap(True)
         self.message.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
+        if display_text != message:
+            self.message.setToolTip(message)
+        self.count_badge = QLabel()
+        self.count_badge.setObjectName("infoBarCount")
+        self.count_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.count_badge.hide()
         self.close_button = QToolButton()
         self.close_button.setObjectName("infoBarClose")
         self.close_button.setAccessibleName("Dismiss notification")
-        self.close_button.setText("✕")
+        self.close_button.setToolTip("Dismiss")
+        self.close_button.setFixedSize(24, 24)
         self.close_button.setAutoRaise(True)
         self.close_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.close_button.clicked.connect(self.dismiss)
-        layout.addWidget(icon)
+        layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.message, 1)
+        layout.addWidget(self.count_badge, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignTop)
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(14)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(0, 0, 0, 70))
+        self.setGraphicsEffect(shadow)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.dismiss)
@@ -85,7 +122,8 @@ class InfoBar(QFrame):
 
     def repeat(self) -> None:
         self.count += 1
-        self.message.setText(f"{self.text}  (×{self.count})")
+        self.count_badge.setText(f"×{self.count}")
+        self.count_badge.show()
         if not self.underMouse():
             self.restart()
 
@@ -117,7 +155,7 @@ class NotificationHost(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.top_margin = top_margin
         self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setContentsMargins(*_SHADOW_MARGINS)
         self._layout.setSpacing(8)
         self._bars: list[InfoBar] = []
         parent.installEventFilter(self)
@@ -161,9 +199,14 @@ class NotificationHost(QWidget):
         if not self._bars or parent is None:
             self.hide()
             return
-        width = min(BAR_WIDTH, max(200, parent.width() - 32))
+        left, top, right, _ = _SHADOW_MARGINS
+        bar_width = min(BAR_WIDTH, max(200, parent.width() - 32))
+        width = bar_width + left + right
         self.setFixedWidth(width)
-        self.move(parent.width() - width - 16, self.top_margin)
+        self.move(
+            parent.width() - bar_width - 16 - left,
+            max(0, self.top_margin - top),
+        )
         for bar in self._bars:
             bar.show()
             bar.ensurePolished()

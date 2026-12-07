@@ -61,7 +61,20 @@ def test_duplicate_message_is_merged(window):
     notify(child, "Same", "warning")
     notify(child, "Same", "warning")
     assert len(host.bars()) == 1
-    assert host.bars()[0].count == 2
+    bar = host.bars()[0]
+    assert bar.count == 2
+    assert bar.message.text() == "Same"
+    assert bar.count_badge.text() == "×2"
+    assert not bar.count_badge.isHidden()
+
+
+def test_long_and_html_like_messages_are_formatted_safely(window):
+    _, _, child, host = window
+    raw = "<b>Line 1</b>\n\nLine 2\nLine 3\nLine 4"
+    notify(child, raw, "error")
+    (bar,) = host.bars()
+    assert bar.message.text() == "<b>Line 1</b>\nLine 2\nLine 3…"
+    assert bar.message.toolTip() == raw
 
 
 def test_durations():
