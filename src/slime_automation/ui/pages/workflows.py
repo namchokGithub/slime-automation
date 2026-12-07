@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
 from slime_automation.ui.dialogs.step_order import StepOrderDialog
-from slime_automation.ui.widgets.notifications import notify
+from slime_automation.ui.widgets.notifications import notify, strip_paths
 
 
 class WorkflowsPage(QWidget):
@@ -124,7 +124,7 @@ class WorkflowsPage(QWidget):
             self.entries = self.store.list()
         except OSError as exc:
             self.entries = []
-            self.status.setText(f"Cannot read workflow library: {exc}")
+            self.status.setText(strip_paths(f"Cannot read workflow library: {exc}"))
         else:
             self.status.setText(
                 f"{len(self.entries)} workflow file(s). Import a JSON file or select one to inspect."

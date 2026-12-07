@@ -1,6 +1,8 @@
 """Fluent-style InfoBar notifications stacked at the top right of a window."""
 
 import logging
+import re
+from pathlib import PureWindowsPath
 from typing import Literal
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
@@ -30,6 +32,27 @@ BAR_WIDTH = 380
 MAX_MESSAGE_CHARS = 220
 MAX_MESSAGE_LINES = 3
 _SHADOW_MARGINS = (8, 4, 8, 12)
+_QUOTED_PATH_RE = re.compile(
+    r"""(?P<quote>['"])(?P<path>(?:[A-Za-z]:[\\/]|\\\\[^\\/\s'"]+[\\/])[^'"\r\n]*)(?P=quote)"""
+)
+_UNQUOTED_PATH_RE = re.compile(
+    r"""(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/]|\\\\[^\\/\s'"]+[\\/])[^\s'"<>|;,)\]]*"""
+)
+
+
+def _basename_only(raw: str) -> str:
+    cleaned = raw.rstrip("\\/")
+    name = PureWindowsPath(cleaned).name
+    return name or "local folder"
+
+
+def strip_paths(message: str) -> str:
+    """Replace Windows drive and UNC paths with file or folder names only."""
+    text = _QUOTED_PATH_RE.sub(
+        lambda m: f"{m.group('quote')}{_basename_only(m.group('path'))}{m.group('quote')}",
+        message,
+    )
+    return _UNQUOTED_PATH_RE.sub(lambda m: _basename_only(m.group(0)), text)
 
 
 def _format_message(message: str) -> str:
@@ -233,9 +256,10 @@ def notify(
 
     `status`, if given, also receives the text so the page keeps its last message.
     """
+    clean = strip_paths(message)
     if status is not None:
-        status.setText(message)
-    logger.log(_LOG_LEVELS[level], "%s", message)
+        status.setText(clean)
+    logger.log(_LOG_LEVELS[level], "%s", clean)
     if widget is None:
         return
     window = widget.window()
@@ -245,4 +269,4 @@ def notify(
         else window.findChild(NotificationHost)
     )
     if host is not None:
-        host.show_message(message, level)
+        host.show_message(clean, level)

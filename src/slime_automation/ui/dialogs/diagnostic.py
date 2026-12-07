@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from slime_automation.ui.widgets.notifications import strip_paths
+
 
 @dataclass(frozen=True)
 class DiagnosticRecord:
@@ -56,9 +58,12 @@ class DiagnosticViewer(QDialog):
         self.fit_mode = True
         layout = QVBoxLayout(self)
         location = (
-            str(record.path) if record.path else "Memory only; saving the file failed."
+            f"Saved locally: {record.path.name}"
+            if record.path
+            else "Memory only; saving the file failed."
         )
-        failure = f"Last started step: {record.step_id or 'none'} · Reason: {record.reason or 'not recorded'}"
+        reason = strip_paths(record.reason) if record.reason else "not recorded"
+        failure = f"Last started step: {record.step_id or 'none'} · Reason: {reason}"
         self.details = QLabel(
             f"{record.width} × {record.height} pixels · recorded {record.recorded_at:%Y-%m-%d %H:%M:%S %Z}\n{failure}\n{location}\nCaptured after failure; the image may differ from the frame used for matching."
         )

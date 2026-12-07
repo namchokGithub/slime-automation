@@ -17,6 +17,8 @@ def test_diagnostic_viewer_shows_dimensions_and_capture_limitation(tmp_path):
     dialog = DiagnosticViewer(record)
     assert "20 × 12" in dialog.details.text()
     assert "after failure" in dialog.details.text()
+    assert "Saved locally: image.png" in dialog.details.text()
+    assert str(tmp_path) not in dialog.details.text()
     dialog.show_original()
     assert dialog.image.pixmap().width() == 20
     dialog.close()

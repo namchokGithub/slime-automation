@@ -24,7 +24,7 @@ from slime_automation.ui.pages.settings import (
     read_creation_defaults,
     read_retry_default,
 )
-from slime_automation.ui.widgets.notifications import notify
+from slime_automation.ui.widgets.notifications import notify, strip_paths
 
 
 class TeachPage(QWidget):
@@ -168,7 +168,7 @@ class TeachPage(QWidget):
                     combo.setCurrentIndex(index)
         except OSError as exc:
             self.records = []
-            self.status.setText(f"Could not load local data: {exc}")
+            self.status.setText(strip_paths(f"Could not load local data: {exc}"))
 
     def _action_changed(self):
         action = self.action.currentData()

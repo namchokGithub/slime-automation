@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.ui.pages.devices import AdbWorker
-from slime_automation.ui.widgets.notifications import notify
+from slime_automation.ui.widgets.notifications import notify, strip_paths
 from slime_automation.vision.matching import MatchError, decode_png, load_png
 from slime_automation.vision.retry_comparison import (
     compare_retry_image,
@@ -225,7 +225,7 @@ class RetryComparison(QGroupBox):
                     result.append(
                         (
                             name,
-                            str(source) if isinstance(source, Path) else name,
+                            name,
                             scores,
                             "",
                             count,
@@ -233,7 +233,8 @@ class RetryComparison(QGroupBox):
                         )
                     )
                 except MatchError as exc:
-                    result.append((name, str(source), None, str(exc), None, str(exc)))
+                    clean_error = strip_paths(str(exc))
+                    result.append((name, name, None, clean_error, None, clean_error))
             return result
 
         def show(results):

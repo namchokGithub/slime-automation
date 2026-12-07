@@ -11,6 +11,7 @@ from slime_automation.ui.widgets.notifications import (
     MAX_VISIBLE,
     NotificationHost,
     notify,
+    strip_paths,
 )
 
 
@@ -75,6 +76,22 @@ def test_long_and_html_like_messages_are_formatted_safely(window):
     (bar,) = host.bars()
     assert bar.message.text() == "<b>Line 1</b>\nLine 2\nLine 3…"
     assert bar.message.toolTip() == raw
+
+
+def test_drive_paths_are_stripped_from_notifications(window):
+    _, _, child, host = window
+    status = QLabel()
+    notify(
+        child,
+        r"Cannot read 'D:\coding\my app\missing.png' or C:/Users/me/test.json",
+        "error",
+        status=status,
+    )
+    (bar,) = host.bars()
+    assert bar.message.text() == "Cannot read 'missing.png' or test.json"
+    assert status.text() == "Cannot read 'missing.png' or test.json"
+    assert strip_paths(r"Failed on \\server\share\dir\file.png") == "Failed on file.png"
+    assert strip_paths(r"Device 127.0.0.1:5555 offline") == "Device 127.0.0.1:5555 offline"
 
 
 def test_durations():
