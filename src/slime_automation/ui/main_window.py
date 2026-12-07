@@ -35,6 +35,7 @@ from slime_automation.ui.widgets.notifications import NotificationHost
 from slime_automation.ui.widgets.title_bar import (
     RESIZE_MARGIN,
     TITLE_BAR_HEIGHT,
+    FramelessDialogFilter,
     TitleBar,
     resize_edges,
     round_windows_corners,
@@ -231,6 +232,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(content, 1)
         self.setCentralWidget(root)
         self.notifications = NotificationHost(root, top_margin=TITLE_BAR_HEIGHT + 8)
+        self._dialog_filter = FramelessDialogFilter(self)
+        QApplication.instance().installEventFilter(self._dialog_filter)
         QApplication.instance().installEventFilter(self)
         self.apply_theme(read_theme(self.settings_page.path))
 

@@ -88,3 +88,24 @@ def test_main_window_hosts_notifications_below_title_bar():
     assert bar.isVisible()
     assert window.notifications.y() >= TITLE_BAR_HEIGHT
     window.close()
+
+
+def test_app_modals_are_frameless_except_file_dialogs():
+    from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+
+    from slime_automation.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    for dialog in (QDialog(window), QMessageBox(window), QInputDialog(window)):
+        dialog.show()
+        app.processEvents()
+        assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
+        dialog.close()
+    picker = QFileDialog(window)
+    picker.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+    picker.show()
+    app.processEvents()
+    assert not (picker.windowFlags() & Qt.WindowType.FramelessWindowHint)
+    picker.close()
+    window.close()

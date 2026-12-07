@@ -3,9 +3,9 @@
 import logging
 import sys
 
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QHBoxLayout, QToolButton, QWidget
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QToolButton, QWidget
 
 from slime_automation.ui.style import THEMES
 
@@ -46,6 +46,35 @@ def round_windows_corners(window_id: int) -> None:
         )
     except AttributeError, OSError:
         logger.info("Rounded window corners are not available on this Windows version.")
+
+
+class FramelessDialogFilter(QObject):
+    """Make application modals titleless with rounded Windows 11 corners."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if isinstance(watched, QDialog) and not isinstance(watched, QFileDialog):
+            kind = event.type()
+            if kind == QEvent.Type.Polish:
+                if not (watched.windowFlags() & Qt.WindowType.FramelessWindowHint):
+                    watched.setWindowFlags(
+                        watched.windowFlags() | Qt.WindowType.FramelessWindowHint
+                    )
+            elif kind == QEvent.Type.Show:
+                if not (watched.windowFlags() & Qt.WindowType.FramelessWindowHint):
+                    watched.setWindowFlags(
+                        watched.windowFlags() | Qt.WindowType.FramelessWindowHint
+                    )
+                    watched.show()
+                    return True
+                round_windows_corners(int(watched.winId()))
+            elif (
+                kind == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                handle = watched.windowHandle()
+                if handle is not None and handle.startSystemMove():
+                    return True
+        return super().eventFilter(watched, event)
 
 
 def _icon(name: str, theme: str) -> QIcon:

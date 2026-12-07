@@ -84,6 +84,8 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 /* Frameless window */
 QWidget#windowFrame, QWidget#contentArea { background: #F3F3F3; }
 QWidget#titleBar { background: #F3F3F3; }
+QDialog { background: #FFFFFF; border: 1px solid #D0D0D0; }
+QDialog QLabel, QDialog QCheckBox, QDialog QRadioButton { background: transparent; border: none; }
 QToolButton#titleButton, QToolButton#closeButton { background: transparent; border: none; border-radius: 0; }
 QToolButton#titleButton:hover { background: #E5E5E5; }
 QToolButton#titleButton:pressed { background: #D9D9D9; }
