@@ -37,32 +37,35 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 
 | Visual step | Generated steps |
 | --- | --- |
-| Find image, tap it | `sNN_wait` (`wait_for` the tap image), then `sNN_tap` (`tap_template`; `expected_state` is the tap image or a separate screen-check image) |
-| Tap box centre | `sNN_wait` (`wait_for` the screen-check image), then `sNN_tap` (`tap` at the box centre with that `expected_state`) |
+| Find & Tap | `sNN_wait` (`wait_for` the tap image), then `sNN_tap` (`tap_template`; `expected_state` is the tap image or a separate screen-check image) |
+| Tap Position | `sNN_wait` (`wait_for` the screen-check image), then `sNN_tap` (`tap` at the box centre with that `expected_state`) |
+| Wait for Image | `sNN_wait` (`wait_for` the image) with no `sNN_tap` after it |
 | Wait | `sNN_delay` (`wait`) |
-| If image found | `sNN_cond` (`condition` on the drawn image, with the **Then** and **Else** steps as `then` and `otherwise`) |
+| Condition | `sNN_cond` (`condition` on the drawn image, with the **Then** and **Else** steps as `then` and `otherwise`) |
 
-An **If image found** step checks the screen once and does not wait for the image. Add a wait step before it if the screen needs time to load. **Then** and **Else** open the same step editor as the Workflows page, and either branch may be empty. Branch steps can use any engine action and any saved template.
+A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open the same step editor as the Workflows page, and either branch may be empty. Branch steps can use any engine action and any saved template.
 
 ### Screens and Buttons
 
 A Screen is a saved device screenshot. A Button is a named area on a Screen. Any flow with the same resolution can use them.
 
-1. Select a saved Screen, or use **Capture** or **Open…**.
+1. Select a saved Screen, or use **Capture** or **Open…**. The app compares a new image with the saved Screens of the same resolution and selects the one it recognizes. A Screen is recognized by its marker, or by all of its Buttons if it has no marker. If the choice is wrong, select **New Screen from this image**.
 2. With **Drag draws** set to **New Button**, drag over a button and name it. The first Button also saves the Screen.
 3. Click a Button to choose it, then add the step. To use a Button for the screen check or the next screen, change **Drag draws** first. The Button can be on another Screen.
 
 **Edit Button > Use as this Screen's marker** sets the area that proves the game is on this Screen. New steps that tap another Button on the Screen then check for the marker.
 
-A step that uses a Button stores the Button key, such as `btn_0123456789ab`, instead of a generated template name. **Find image, tap it** and **If image found** search only around the Button. The `roi` is the Button area plus half its size on each side, and at least 40 pixels. **Tap box centre** taps the middle of the Button.
+A step that uses a Button stores the Button key, such as `btn_0123456789ab`, instead of a generated template name. **Find & Tap**, **Wait for Image**, and **Condition** search only around the Button. The `roi` is the Button area plus half its size on each side, and at least 40 pixels. **Tap Position** taps the middle of the Button.
 
 **Redraw area** changes a Button's position and image after listing the flows that use it, and updates the positions in those flows. If a flow cannot be updated, the Button keeps its old position. Redraw it again to retry. Renaming does not affect flows. You cannot delete a Button or its Screen while a saved flow or the open flow uses it.
 
-If the game's appearance changes, capture the screen again and use **Edit Screen > Replace a saved Screen's image with this one**. Then redraw the Buttons that changed.
+If the game's appearance changes, capture the screen again and use **Edit Screen > Replace saved image with this one**. Then redraw the Buttons that changed.
 
 The other **Drag draws** options create an image for one step only.
 
 ### Step images and settings
+
+**Advanced settings** holds the screen check, the next-screen check, the wait limit, and the match threshold. It is closed at first, and its label names every setting that differs from the default. Choosing an area for the screen check or the next screen turns on that setting.
 
 An optional next-screen image becomes `expected_next`. An optional step name is stored as `name` on the tap, wait, or condition step. Images for one step only are named `<flow_id>__sNN_<target|check|next>` with category equal to the flow ID; Save deletes only templates in that category that the flow no longer uses, and refuses names already used by templates outside the flow. Steps not made in Flow Builder are kept unchanged and shown as locked rows. A flow can have at most 99 builder steps. The runner checks screens at a fixed 0.80, so the Flow Builder threshold range is 0.80–1.00. Flow IDs are limited to 64 characters so template names fit the 80-character identifier limit.
 

@@ -45,7 +45,7 @@ def _thresholds(draft: FlowDraft) -> dict[str, float]:
             for role, name in step_templates(draft.flow_id, item).items():
                 result[name] = (
                     item.threshold
-                    if role == "target" or item.kind == "condition"
+                    if role == "target" or item.kind in ("condition", "wait_image")
                     else SCREEN_THRESHOLD
                 )
     return result

@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QSplitter,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -51,6 +52,7 @@ from slime_automation.engine.adapter import AdbVisionDevice
 from slime_automation.engine.dryrun import DryRunError, prepare_dry_run
 from slime_automation.engine.flow_builder import (
     FLOW_ID_PATTERN,
+    SCREEN_THRESHOLD,
     FlowDraft,
     LockedStep,
     Role,
@@ -118,6 +120,7 @@ ROLE_LABELS: dict[str, str] = {
 }
 NEW_BUTTON = "new"
 ROLE_TARGET = "target"
+DEFAULT_WAIT = 30.0
 UNSAVED_FLOW_DATA = "__unsaved__"
 
 
@@ -312,11 +315,13 @@ class FlowBuilderPage(QWidget):
         self.boxes: dict[str, Rect] = {}
         self.box_items: dict[str, object] = {}
         self.screen: Screen | None = None
+        self.new_image = False  # True until the image is loaded from a saved Screen
         self.screen_buttons: list[Template] = []
         self.picks: dict[str, Template] = {}
         self.current_button: Template | None = None
         self.redrawing: Template | None = None
         self._marker_picked = False
+        self._loaded_roles: set[str] = set()  # settings copied from the selected step
         self.cond_then: list[dict] = []
         self.cond_else: list[dict] = []
         self.dirty = False
@@ -470,7 +475,7 @@ class FlowBuilderPage(QWidget):
         self.screen_menu_button = self._menu_button(
             "Edit Screen",
             ("Rename…", self._rename_screen),
-            ("Replace a saved Screen's image with this one…", self._replace_screen_image),
+            ("Replace saved image with this one…", self._replace_screen_image),
             ("Delete", self._delete_screen),
         )
         screens.addWidget(self._section("Screen"))
@@ -566,18 +571,21 @@ class FlowBuilderPage(QWidget):
         grid.setVerticalSpacing(8)
         self.step_name = QLineEdit()
         self.step_name.setPlaceholderText("Optional step name (e.g. Open Daily)")
-        self.mode_image = QRadioButton("Find image, tap it")
-        self.mode_point = QRadioButton("Tap box centre")
-        self.mode_condition = QRadioButton("If image found")
+        self.mode_image = QRadioButton("Find && Tap")
+        self.mode_point = QRadioButton("Tap Position")
+        self.mode_wait_image = QRadioButton("Wait for Image")
+        self.mode_condition = QRadioButton("Condition")
         self.mode_image.setChecked(True)
         self.mode_group = QButtonGroup(self)
         self.mode_group.addButton(self.mode_image)
         self.mode_group.addButton(self.mode_point)
+        self.mode_group.addButton(self.mode_wait_image)
         self.mode_group.addButton(self.mode_condition)
         self.mode_group.buttonToggled.connect(self._mode_changed)
         self.check_other = QCheckBox("Check a different area before tapping")
         self.has_next = QCheckBox("Wait for a next-screen area after tapping")
         self.condition_box = QWidget()
+        self.condition_box.setObjectName("cardSection")
         cond_layout = QHBoxLayout(self.condition_box)
         cond_layout.setContentsMargins(0, 0, 0, 0)
         cond_layout.setSpacing(8)
@@ -592,7 +600,7 @@ class FlowBuilderPage(QWidget):
         self.step_timeout = QDoubleSpinBox()
         self.step_timeout.setLocale(QLocale.c())
         self.step_timeout.setRange(0.5, 3600)
-        self.step_timeout.setValue(30)
+        self.step_timeout.setValue(DEFAULT_WAIT)
         self.step_timeout.setSuffix(" s")
         self.threshold = QDoubleSpinBox()
         self.threshold.setLocale(QLocale.c())
@@ -603,25 +611,55 @@ class FlowBuilderPage(QWidget):
             spin.setMinimumWidth(110)
         grid.addWidget(QLabel("Step name"), 0, 0)
         grid.addWidget(self.step_name, 0, 1, 1, 4)
-        grid.addWidget(QLabel("Step mode"), 1, 0)
+        grid.addWidget(QLabel("Action"), 1, 0)
         modes = QHBoxLayout()
         modes.setSpacing(16)
         modes.addWidget(self.mode_image)
         modes.addWidget(self.mode_point)
+        modes.addWidget(self.mode_wait_image)
         modes.addWidget(self.mode_condition)
         modes.addStretch()
         grid.addLayout(modes, 1, 1, 1, 4)
-        grid.addWidget(self.check_other, 2, 1, 1, 3)
-        grid.addWidget(self.has_next, 3, 1, 1, 3)
-        grid.addWidget(self.condition_box, 4, 1, 1, 4)
-        grid.addWidget(QLabel("Wait up to"), 5, 0)
-        grid.addWidget(self.step_timeout, 5, 1)
-        grid.addWidget(QLabel("Match threshold"), 5, 2)
-        grid.addWidget(self.threshold, 5, 3)
+        grid.addWidget(self.condition_box, 2, 1, 1, 4)
         grid.setColumnStretch(4, 1)
         settings.addLayout(grid)
+        self.advanced_button = QToolButton()
+        self.advanced_button.setObjectName("disclosure")
+        self.advanced_button.setCheckable(True)
+        self.advanced_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.advanced_button.setArrowType(Qt.ArrowType.RightArrow)
+        self.advanced_button.toggled.connect(self._show_advanced)
+        settings.addWidget(self.advanced_button)
+        self.advanced_box = QWidget()
+        self.advanced_box.setObjectName("cardSection")
+        advanced = QGridLayout(self.advanced_box)
+        advanced.setContentsMargins(0, 0, 0, 0)
+        advanced.setHorizontalSpacing(12)
+        advanced.setVerticalSpacing(8)
+        advanced.addWidget(self.check_other, 0, 0, 1, 5)
+        advanced.addWidget(self.has_next, 1, 0, 1, 5)
+        advanced.addWidget(QLabel("Wait up to"), 2, 0)
+        advanced.addWidget(self.step_timeout, 2, 1)
+        advanced.addWidget(QLabel("Match threshold"), 2, 2)
+        advanced.addWidget(self.threshold, 2, 3)
+        advanced.setColumnStretch(4, 1)
+        self.advanced_box.hide()
+        settings.addWidget(self.advanced_box)
+        for changed in (
+            self.check_other.toggled,
+            self.has_next.toggled,
+            self.step_timeout.valueChanged,
+            self.threshold.valueChanged,
+        ):
+            changed.connect(self._name_advanced_changes)
+        self._name_advanced_changes()
+        self.check_other.clicked.connect(lambda: self._loaded_roles.discard("check"))
+        self.has_next.clicked.connect(lambda: self._loaded_roles.discard("next"))
 
         self.step_preview_box = QWidget()
+        self.step_preview_box.setObjectName("cardSection")
         preview_outer = QVBoxLayout(self.step_preview_box)
         preview_outer.setContentsMargins(0, 4, 0, 0)
         preview_outer.setSpacing(6)
@@ -637,6 +675,7 @@ class FlowBuilderPage(QWidget):
         self.step_preview_cards: dict[str, QWidget] = {}
         for role, label_text in ROLE_LABELS.items():
             tile = QWidget()
+            tile.setObjectName("cardSection")
             tile_layout = QVBoxLayout(tile)
             tile_layout.setContentsMargins(0, 0, 0, 0)
             tile_layout.setSpacing(2)
@@ -703,6 +742,7 @@ class FlowBuilderPage(QWidget):
             self.step_name,
             self.mode_image,
             self.mode_point,
+            self.mode_wait_image,
             self.mode_condition,
             self.edit_then_button,
             self.edit_else_button,
@@ -1008,10 +1048,10 @@ class FlowBuilderPage(QWidget):
             write_target_resolution(self.settings_path, target)
         except OSError:
             logger.warning("Could not remember the target resolution.")
-        self._show_image(image)
+        notes.append(self._show_new_image(image))
         notify(
             self,
-            " ".join(notes) or "Image loaded. Drag a box around the tap area.",
+            " ".join(notes),
             "success",
             status=self.status,
         )
@@ -1023,18 +1063,37 @@ class FlowBuilderPage(QWidget):
             notify(self, str(exc), "error", status=self.status)
             return
         self.set_target_resolution((image.shape[1], image.shape[0]))
-        self._show_image(image)
+        found = self._show_new_image(image)
         notify(
             self,
-            "Captured the device screen. Drag a box around the tap area.",
+            f"Captured the device screen. {found}",
             "success",
             status=self.status,
         )
 
+    def _show_new_image(self, image: NDArray[np.uint8]) -> str:
+        """Show a new image on the saved Screen it matches; return what was found."""
+        try:
+            matches = self.library.matching_screens(image)
+        except OSError:
+            logger.warning("Could not compare the image with saved Screens.")
+            matches = []
+        self._show_image(image, matches[0] if len(matches) == 1 else None, new=True)
+        if len(matches) == 1:
+            return (
+                f"Recognized Screen '{matches[0].name}'. If that is wrong, "
+                "choose New Screen in the list."
+            )
+        if matches:
+            names = ", ".join(screen.name for screen in matches)
+            return f"It matches several Screens: {names}. Select one in the list."
+        return "Drag over a button to save it."
+
     def _show_image(
-        self, image: NDArray[np.uint8], screen: Screen | None = None
+        self, image: NDArray[np.uint8], screen: Screen | None = None, *, new: bool = False
     ) -> None:
         self.image = image
+        self.new_image = new
         self.screen = screen
         self.current_button = None
         self.redrawing = None
@@ -1042,6 +1101,7 @@ class FlowBuilderPage(QWidget):
         self.box_items = {}
         if self.view is not None:
             self.image_area.removeWidget(self.view)
+            self.view.hide()
             self.view.deleteLater()
         self.image_placeholder.hide()
         self.view = FitCropView(to_qimage(image))
@@ -1181,7 +1241,7 @@ class FlowBuilderPage(QWidget):
     def _ask_change(self, text: str) -> bool:
         answer = QMessageBox.question(
             self,
-            "Update Button?",
+            "Confirm change",
             text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -1207,8 +1267,8 @@ class FlowBuilderPage(QWidget):
     def _refresh_screens(self) -> None:
         self.screen_select.clear()
         self.screen_select.addItem(
-            "Unsaved screenshot"
-            if self.image is not None and self.screen is None
+            "New Screen from this image"
+            if self.new_image
             else "Select a saved Screen…",
             None,
         )
@@ -1222,6 +1282,11 @@ class FlowBuilderPage(QWidget):
 
     def select_screen(self, screen_id: str | None) -> None:
         if screen_id is None:
+            if self.new_image and self.screen is not None:
+                self.screen = None
+                self.current_button = None
+                self.redrawing = None
+                self._refresh_buttons()
             self._refresh_screens()
             return
         try:
@@ -1297,6 +1362,7 @@ class FlowBuilderPage(QWidget):
         button = min(hits, key=lambda b: b.rect[2] * b.rect[3])
         role = self.draw_role.currentData()
         self._pick(ROLE_TARGET if role == NEW_BUTTON else role, button)
+        self._use_role(role)
         users = self._users(button)
         self.status.setText(
             f"{button.label} · "
@@ -1338,6 +1404,7 @@ class FlowBuilderPage(QWidget):
                 self._create_button(rect)
             else:
                 self.set_box(self.draw_role.currentData(), rect)
+                self._use_role(self.draw_role.currentData())
         except (ValueError, OSError) as exc:
             self._warn(str(exc))
 
@@ -1519,22 +1586,30 @@ class FlowBuilderPage(QWidget):
                 self._refuse_if_open_flow_uses(button)
             self.library.delete_screen(screen)
             self.screen = None
+            self.new_image = True
             return f"Deleted Screen '{screen.name}'."
 
         self._library_action(apply)
 
     def _replace_screen_image(self) -> None:
-        if self.image is None or self.screen is not None:
+        if self.image is None or not self.new_image:
             self._warn("Capture or open a new image first.")
             return
-        size = (self.image.shape[1], self.image.shape[0])
-        screens = [s for s in self.library.screens.list() if s.resolution == size]
-        if not screens:
-            self._warn("No saved Screen has the same resolution as this image.")
-            return
-        screen = self.choose_screen(screens)
-        if screen is None:
-            return
+        screen = self.screen
+        if screen is not None:
+            if not self.confirm_change(
+                f"Replace the saved image of '{screen.name}' with this one?"
+            ):
+                return
+        else:
+            size = (self.image.shape[1], self.image.shape[0])
+            screens = [s for s in self.library.screens.list() if s.resolution == size]
+            if not screens:
+                self._warn("No saved Screen has the same resolution as this image.")
+                return
+            screen = self.choose_screen(screens)
+            if screen is None:
+                return
         try:
             self.library.screens.replace_image(screen.id, encode_png(self.image))
         except (ScreenError, OSError) as exc:
@@ -1550,6 +1625,8 @@ class FlowBuilderPage(QWidget):
     def _crop_png(self, role: str) -> bytes:
         rect = self.boxes.get(role)
         if rect is None:
+            if role != ROLE_TARGET:
+                self.advanced_button.setChecked(True)
             raise ValueError(f"Draw the {ROLE_LABELS[role].lower()} box first.")
         validate_box(rect, (self.image.shape[1], self.image.shape[0]))
         return encode_png(crop(self.image, rect))
@@ -1591,12 +1668,42 @@ class FlowBuilderPage(QWidget):
                 tile.hide()
         self.step_preview_box.setVisible(any_shown)
 
+    def _taps(self) -> bool:
+        return self.mode_image.isChecked() or self.mode_point.isChecked()
+
     def _mode_changed(self, *_args) -> None:
         is_cond = self.mode_condition.isChecked()
         self.condition_box.setVisible(is_cond)
-        self.check_other.setVisible(not is_cond)
-        self.has_next.setVisible(not is_cond)
+        self.check_other.setVisible(self._taps())
+        self.has_next.setVisible(self._taps())
         self.step_timeout.setEnabled(not is_cond)
+        self._name_advanced_changes()
+
+    def _show_advanced(self, shown: bool) -> None:
+        self.advanced_box.setVisible(shown)
+        self.advanced_button.setArrowType(
+            Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
+        )
+
+    def _name_advanced_changes(self, *_args) -> None:
+        """Name the settings that differ from the defaults, since they can be hidden."""
+        changes = []
+        if self._taps() and self.check_other.isChecked():
+            changes.append("screen check")
+        if self._taps() and self.has_next.isChecked():
+            changes.append("next screen")
+        if self.step_timeout.isEnabled() and self.step_timeout.value() != DEFAULT_WAIT:
+            changes.append(f"wait {self.step_timeout.value():g} s")
+        if round(self.threshold.value(), 2) != SCREEN_THRESHOLD:
+            changes.append(f"threshold {self.threshold.value():.2f}")
+        self.advanced_button.setText(" · ".join(["Advanced settings", *changes]))
+
+    def _use_role(self, role: str) -> None:
+        """Turn on the setting that an area chosen on the image needs."""
+        if role == "check":
+            self.check_other.setChecked(True)
+        elif role == "next":
+            self.has_next.setChecked(True)
 
     def _update_branch_labels(self) -> None:
         self.edit_then_button.setText(f"Then: {len(self.cond_then)} step(s) · Edit")
@@ -1635,43 +1742,47 @@ class FlowBuilderPage(QWidget):
     ) -> tuple[VisualStep, dict[str, bytes]]:
         if self.draft is None:
             raise ValueError("Create or open a flow first.")
-        if self.mode_condition.isChecked():
+        if not self._taps():
             step = VisualStep(
                 number=number,
-                kind="condition",
+                kind="wait_image",
+                timeout=self.step_timeout.value(),
                 threshold=round(self.threshold.value(), 2),
                 label=self.step_name.text().strip(),
-                then_steps=list(self.cond_then),
-                else_steps=list(self.cond_else),
             )
+            if self.mode_condition.isChecked():
+                step = replace(
+                    step,
+                    kind="condition",
+                    timeout=DEFAULT_WAIT,
+                    then_steps=list(self.cond_then),
+                    else_steps=list(self.cond_else),
+                )
             button = self.picks.get("target") or self.picks.get("check")
             if button is not None:
                 step.refs["check"] = button.ref
                 step.roi = self._search_area(button)
                 return step, {}
-            if not self.boxes and existing is not None and "check" in existing.refs:
-                step.refs["check"] = existing.refs["check"]
-                step.roi = existing.roi if existing.kind == "condition" else None
-                return step, {}
-            names = step_templates(self.draft.flow_id, step)
-            if "check" in self.boxes:
-                if self.image is None:
-                    raise ValueError("Open a screenshot first.")
-                check_data = self._crop_png("check")
-            elif "target" in self.boxes:
-                if self.image is None:
-                    raise ValueError("Open a screenshot first.")
-                check_data = self._crop_png("target")
-            elif existing is not None:
-                kept = self._load_template_bytes(names["check"])
-                if kept is None:
-                    raise ValueError("Draw the condition image box first.")
-                check_data = kept
-            else:
-                if self.image is None:
-                    raise ValueError("Open a screenshot first.")
-                raise ValueError("Draw the condition image box first.")
-            return step, {names["check"]: check_data}
+            name = step_templates(self.draft.flow_id, step)["check"]
+            for role in ("target", "check"):
+                if role in self.boxes:
+                    if self.image is None:
+                        raise ValueError("Open a screenshot first.")
+                    return step, {name: self._crop_png(role)}
+            if existing is not None and existing.kind != "wait":
+                # The step may have been a tap: keep the image it looked for.
+                old = step_templates(self.draft.flow_id, existing)
+                role = "target" if "target" in old else "check"
+                if role in existing.refs:
+                    step.refs["check"] = existing.refs[role]
+                    step.roi = existing.roi
+                    return step, {}
+                kept = self._load_template_bytes(old[role])
+                if kept is not None:
+                    return step, {name: kept}
+            if self.image is None:
+                raise ValueError("Open a screenshot first.")
+            raise ValueError("Click a Button or draw the image to look for first.")
         point_mode = self.mode_point.isChecked()
         step = VisualStep(
             number=number,
@@ -1810,7 +1921,15 @@ class FlowBuilderPage(QWidget):
             )
         return size
 
+    def _drop_loaded_roles(self) -> None:
+        """Do not require the selected step's extra areas for a new step."""
+        for role, setting in (("check", self.check_other), ("next", self.has_next)):
+            if role in self._loaded_roles - self.boxes.keys() - self.picks.keys():
+                setting.setChecked(False)
+        self._loaded_roles = set()
+
     def add_step(self) -> None:
+        self._drop_loaded_roles()
         try:
             number = next_number(self.draft) if self.draft else 0
             step, images = self._build_step(number)
@@ -1896,6 +2015,12 @@ class FlowBuilderPage(QWidget):
             self.wait_seconds.setValue(item.seconds)
             self._refresh_step_previews(None)
             return
+        if item.kind == "wait_image":
+            self.mode_wait_image.setChecked(True)
+            self.step_timeout.setValue(item.timeout)
+            self.threshold.setValue(item.threshold)
+            self._refresh_step_previews(item)
+            return
         if item.kind == "condition":
             self.mode_condition.setChecked(True)
             self.cond_then = list(item.then_steps)
@@ -1909,6 +2034,11 @@ class FlowBuilderPage(QWidget):
         )
         self.check_other.setChecked(item.has_check)
         self.has_next.setChecked(item.has_next)
+        self._loaded_roles = {
+            role
+            for role, used in (("check", item.has_check), ("next", item.has_next))
+            if used
+        }
         self.step_timeout.setValue(item.timeout)
         self.threshold.setValue(item.threshold)
         self._refresh_step_previews(item)
@@ -2008,6 +2138,16 @@ class FlowBuilderPage(QWidget):
                     else f"{item.number:02d} · {detail}"
                 )
                 row = QListWidgetItem(text)
+            elif item.kind == "wait_image":
+                source = item.refs.get("check")
+                image = records[source].label if source in records else "image"
+                detail = f"Wait for {image}"
+                text = (
+                    f"{item.number:02d} · {item.label} ({detail})"
+                    if item.label
+                    else f"{item.number:02d} · {detail}"
+                )
+                row = QListWidgetItem(self._thumbnail(item, records), text)
             elif item.kind == "condition":
                 source = item.refs.get("check")
                 image = records[source].label if source in records else "image"

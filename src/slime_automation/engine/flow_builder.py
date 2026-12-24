@@ -27,7 +27,7 @@ Size = tuple[int, int]
 MIN_SEARCH_MARGIN = 40
 
 Role = Literal["target", "check", "next"]
-StepKind = Literal["tap_image", "tap_point", "wait", "condition"]
+StepKind = Literal["tap_image", "tap_point", "wait", "wait_image", "condition"]
 
 _TEMPLATE_KEYS = ("template", "expected_state", "expected_next")
 _GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond)$")
@@ -94,7 +94,7 @@ def step_templates(flow_id: str, step: VisualStep) -> dict[Role, str]:
         names["target"] = template_name(flow_id, step.number, "target")
         if step.has_check:
             names["check"] = template_name(flow_id, step.number, "check")
-    elif step.kind in ("tap_point", "condition"):
+    elif step.kind in ("tap_point", "wait_image", "condition"):
         names["check"] = template_name(flow_id, step.number, "check")
     if step.kind in ("tap_image", "tap_point") and step.has_next:
         names["next"] = template_name(flow_id, step.number, "next")
@@ -240,6 +240,19 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
         raise ValueError("Threshold must be between 0.80 and 1.00.")
     names = step_templates(flow_id, step)
     timeout = float(step.timeout)
+    if step.kind == "wait_image":
+        wait = {
+            "id": f"{prefix}_wait",
+            "action": "wait_for",
+            "template": names["check"],
+            "timeout": timeout,
+            "threshold": float(step.threshold),
+        }
+        if step.roi:
+            wait["roi"] = list(step.roi)
+        if label:
+            wait["name"] = label
+        return [wait]
     if step.kind == "tap_image":
         target = names["target"]
         wait = {
@@ -410,12 +423,26 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
                 refs=_refs(workflow.id, int(match.group(1)), check=step.template),
                 roi=_roi(step),
             )
-        elif match and match.group(2) == "wait" and index + 1 < len(steps):
+        elif match and match.group(2) == "wait":
             number = int(match.group(1))
-            follower = steps[index + 1]
-            if follower.id == f"s{number:02d}_tap":
+            follower = steps[index + 1] if index + 1 < len(steps) else None
+            if follower is not None and follower.id == f"s{number:02d}_tap":
                 parsed = _parse_pair(workflow.id, number, step, follower)
                 consumed = 2
+            elif (
+                isinstance(step, WaitFor)
+                and step.retry_limit == 0
+                and step.threshold >= SCREEN_THRESHOLD
+            ):
+                parsed = VisualStep(
+                    number=number,
+                    kind="wait_image",
+                    timeout=step.timeout,
+                    threshold=step.threshold,
+                    label=step.name,
+                    refs=_refs(workflow.id, number, check=step.template),
+                    roi=_roi(step),
+                )
         if parsed is None:
             items.append(LockedStep(step.model_dump(mode="json")))
             index += 1

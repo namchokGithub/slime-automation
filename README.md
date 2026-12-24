@@ -15,7 +15,7 @@ Run from the project root to reuse settings, templates, workflows, and diagnosti
 
 1. **Devices:** Set the ADB path and emulator host/port, choose **Connect** or **Discover**, then select an online device and capture a screenshot.
 2. **Templates:** Choose **Crop screenshot** or **Import PNG** to save a template. Use **Test matching** to check its threshold and optional search region (ROI).
-3. **Flow Builder:** Capture a screenshot, drag over a button in the game, and name it. The app saves the screenshot as a Screen and the area as a Button. Click a saved Button to add it as a step in any flow. You can also add waits and **If image found** steps with Then and Else branches. **Test selected step** and **Run flow** send real taps after confirmation. Each step checks the screen before tapping; **Stop** ends the run after the current operation.
+3. **Flow Builder:** Capture a screenshot, drag over a button in the game, and name it. The app saves the screenshot as a Screen and the area as a Button. Click a saved Button to add it as a step in any flow. The app recognizes a saved Screen when you capture it again. You can also add **Wait for Image**, **Wait**, and **Condition** steps with Then and Else branches. **Test selected step** and **Run flow** send real taps after confirmation. Each step checks the screen before tapping; **Stop** ends the run after the current operation.
 
 Use **Workflows** to create, edit, import, or export workflow JSON. **Teach Mode** adds template-based steps, **Logs** shows messages and failure screenshots, and **Settings** controls matching options, step defaults, and theme.
 

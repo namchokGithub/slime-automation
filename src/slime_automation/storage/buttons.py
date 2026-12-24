@@ -6,10 +6,14 @@ holds copies of that position, so moving a Button also updates the flows.
 
 import logging
 
+import numpy as np
+from numpy.typing import NDArray
+
 from slime_automation.engine.flow_builder import (
     ButtonArea,
     box_center,
     move_steps,
+    search_area,
     steps_use,
 )
 from slime_automation.storage.screens import Screen, ScreenStore
@@ -19,6 +23,7 @@ from slime_automation.storage.workflows import (
     WorkflowStore,
     WorkflowStoreError,
 )
+from slime_automation.vision.matching import MatchError, find_templates, load_png
 
 logger = logging.getLogger("slime_automation.buttons")
 
@@ -44,6 +49,39 @@ class ButtonLibrary:
 
     def buttons(self, screen_id: str) -> list[Template]:
         return [t for t in self.templates.list() if t.key and t.screen == screen_id]
+
+    def matching_screens(self, image: NDArray[np.uint8]) -> list[Screen]:
+        """Saved Screens that this device screenshot shows.
+
+        A Screen matches when its marker is in place, or, if it has no marker, when
+        all of its Buttons are.
+        """
+        size = (image.shape[1], image.shape[0])
+        by_screen: dict[str | None, list[Template]] = {}
+        for template in self.templates.list():
+            by_screen.setdefault(template.screen, []).append(template)
+
+        def visible(button: Template) -> bool:
+            try:
+                return bool(
+                    find_templates(
+                        image,
+                        {button.key: load_png(button.path)},
+                        BUTTON_THRESHOLD,
+                        search_area(button.rect, size),
+                    )
+                )
+            except MatchError:
+                return False
+
+        result = []
+        for screen in self.screens.list():
+            buttons = by_screen.get(screen.id, [])
+            marker = [b for b in buttons if b.key == screen.marker]
+            wanted = marker or buttons
+            if screen.resolution == size and wanted and all(map(visible, wanted)):
+                result.append(screen)
+        return result
 
     def area(self, button: Template) -> ButtonArea:
         return ButtonArea(

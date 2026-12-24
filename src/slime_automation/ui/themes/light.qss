@@ -104,3 +104,6 @@ QFrame#infoBar QLabel { background: transparent; border: none; color: #1B1B1B; f
 QFrame#infoBar QLabel#infoBarCount { background: #00000014; color: #3A3A3A; font-size: 11px; font-weight: 600; border-radius: 9px; padding: 1px 6px; margin-top: 1px; }
 QToolButton#infoBarClose { background: transparent; border: none; border-radius: 4px; image: url({icons}/close-light.svg); padding: 7px; }
 QToolButton#infoBarClose:hover { background: #0000000F; }
+QToolButton#disclosure { background: transparent; border: none; border-radius: 4px; padding: 4px 6px; }
+QToolButton#disclosure:hover { background: #0000000F; }
+QWidget#cardSection { background: transparent; }
