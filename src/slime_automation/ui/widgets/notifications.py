@@ -1,4 +1,4 @@
-"""Fluent-style InfoBar notifications stacked at the top right of a window."""
+"""Fluent-style InfoBar notifications stacked at the bottom centre of a window."""
 
 import logging
 import re
@@ -170,13 +170,13 @@ class InfoBar(QFrame):
 
 
 class NotificationHost(QWidget):
-    """Overlay that keeps the newest notifications at the top right of `parent`."""
+    """Overlay that keeps the newest notifications at the bottom centre of `parent`."""
 
-    def __init__(self, parent: QWidget, *, top_margin: int = 12) -> None:
+    def __init__(self, parent: QWidget, *, bottom_margin: int = 12) -> None:
         super().__init__(parent)
         self.setObjectName("notificationHost")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.top_margin = top_margin
+        self.bottom_margin = bottom_margin
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(*_SHADOW_MARGINS)
         self._layout.setSpacing(8)
@@ -191,22 +191,22 @@ class NotificationHost(QWidget):
         for bar in self._bars:
             if bar.text == message and bar.level == level:
                 bar.repeat()
-                self._move_to_top(bar)
+                self._move_to_front(bar)
                 return bar
         bar = InfoBar(message, level, self)
         bar.dismissed.connect(self._remove)
         self._bars.insert(0, bar)
-        self._layout.insertWidget(0, bar)
+        self._layout.addWidget(bar)
         while len(self._bars) > MAX_VISIBLE:
             self._remove(self._bars[-1])
         self._place()
         return bar
 
-    def _move_to_top(self, bar: InfoBar) -> None:
+    def _move_to_front(self, bar: InfoBar) -> None:
         self._bars.remove(bar)
         self._bars.insert(0, bar)
         self._layout.removeWidget(bar)
-        self._layout.insertWidget(0, bar)
+        self._layout.addWidget(bar)
         self._place()
 
     def _remove(self, bar: InfoBar) -> None:
@@ -222,20 +222,21 @@ class NotificationHost(QWidget):
         if not self._bars or parent is None:
             self.hide()
             return
-        left, top, right, _ = _SHADOW_MARGINS
+        left, _, right, bottom = _SHADOW_MARGINS
         bar_width = min(BAR_WIDTH, max(200, parent.width() - 32))
         width = bar_width + left + right
         self.setFixedWidth(width)
-        self.move(
-            parent.width() - bar_width - 16 - left,
-            max(0, self.top_margin - top),
-        )
         for bar in self._bars:
             bar.show()
             bar.ensurePolished()
         self._layout.invalidate()
         # adjustSize() ignores word-wrapped height-for-width, so size explicitly.
-        self.setFixedHeight(self._layout.totalHeightForWidth(width))
+        height = self._layout.totalHeightForWidth(width)
+        self.setFixedHeight(height)
+        self.move(
+            (parent.width() - width) // 2,
+            max(0, parent.height() - self.bottom_margin + bottom - height),
+        )
         self.show()
         self.raise_()
 

@@ -42,7 +42,7 @@ def set_windows_app_id() -> None:
         import ctypes
 
         result = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "SlimeAutomation.Desktop.App"
+            "SlimeAutomation.Desktop"
         )
         if result != 0:
             logging.getLogger("slime_automation").warning(

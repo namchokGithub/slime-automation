@@ -54,6 +54,7 @@ class LogsPage(QWidget):
         intro = QLabel(
             "Recent application activity. Logs remain in memory until cleared or closed."
         )
+        intro.setObjectName("intro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         row = QHBoxLayout()

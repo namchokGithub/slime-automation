@@ -43,6 +43,7 @@ class RetryComparison(QGroupBox):
         note = QLabel(
             "Compare templates and experimentally read the count with Windows OCR. Verify the number in the screenshot. This does not check the result-screen marker or change the retry check's 0.80 threshold."
         )
+        note.setObjectName("intro")
         note.setWordWrap(True)
         layout.addWidget(note)
         form = QFormLayout()

@@ -60,6 +60,7 @@ class VisionPage(QWidget):
         info = QLabel(
             "Capture a screenshot on Connect, then select PNG templates to test."
         )
+        info.setObjectName("intro")
         info.setWordWrap(True)
         layout.addWidget(info)
         self.source_label = QLabel("No screenshot captured.")

@@ -53,6 +53,7 @@ class TemplateLibrary(QWidget):
             "Screens and their Buttons are made in Build Flow. Other images can be "
             "cropped or imported here."
         )
+        info.setObjectName("intro")
         info.setWordWrap(True)
         layout.addWidget(info)
         row = QHBoxLayout()

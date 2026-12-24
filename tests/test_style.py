@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtGui import QFont, QFontDatabase
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from slime_automation.ui import style
 from slime_automation.ui.style import (
@@ -75,3 +75,40 @@ def test_apply_platform_style_uses_fusion():
     apply_platform_style(app)
     assert app.style().name().lower() == "fusion"
     assert app.font().family() == preferred_font_family()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_every_page_uses_the_same_page_and_surface_colours(theme):
+    from slime_automation.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.show()
+    window.apply_theme(theme)
+
+    def colour(name, widget, x=2, y=2):
+        window._navigate(name)
+        app.processEvents()
+        return widget.grab().toImage().pixelColor(x, y).name()
+
+    builder = window.flow_builder_page
+    pages = {
+        name: colour(name, page)
+        for name, page in window.page_by_name.items()
+        if name not in ("Run", "Build Flow")
+    }
+    pages["Run"] = colour("Run", window.run_page.findChild(QWidget, "runStageBody"))
+    pages["Build Flow"] = colour("Build Flow", builder.findChild(QWidget, "builderCanvas"))
+    surfaces = {
+        "bar": colour("Run", window.workspace_bar),
+        "flow list": colour("Run", window.run_page.findChild(QWidget, "runLibrary")),
+        "activity": colour("Run", window.run_page.findChild(QWidget, "runActivity")),
+        "toolbar": colour("Build Flow", builder.findChild(QWidget, "builderToolbar")),
+        "pane": colour("Build Flow", builder.findChild(QWidget, "builderPane")),
+        "status": colour("Build Flow", builder.status),
+        "card": colour("Settings", window.settings_page.findChild(QWidget, "card"), 20, 5),
+    }
+    window.close()
+    assert len(set(pages.values())) == 1, pages
+    assert len(set(surfaces.values())) == 1, surfaces
+    assert set(pages.values()) != set(surfaces.values())

@@ -73,7 +73,7 @@ def test_workspace_bar_spans_the_window_above_the_pages():
     window.close()
 
 
-def test_main_window_hosts_notifications_below_title_bar():
+def test_notifications_do_not_cover_the_run_buttons():
     from slime_automation.ui.main_window import MainWindow
     from slime_automation.ui.widgets.notifications import notify
 
@@ -81,11 +81,14 @@ def test_main_window_hosts_notifications_below_title_bar():
     window = MainWindow()
     window.show()
     app.processEvents()
-    notify(window.settings_page, "Saved.", "success")
+    window._navigate("Build Flow")
+    notify(window.flow_builder_page, "Saved.", "success")
     app.processEvents()
     (bar,) = window.notifications.bars()
     assert bar.isVisible()
-    assert window.notifications.y() >= window.workspace_bar.height()
+    page = window.flow_builder_page
+    buttons = page.run_button.mapTo(window, QPoint(0, 0)).y()
+    assert bar.mapTo(window, QPoint(0, bar.height())).y() <= buttons
     window.close()
 
 
@@ -107,4 +110,72 @@ def test_app_modals_are_frameless_except_file_dialogs():
     app.processEvents()
     assert not (picker.windowFlags() & Qt.WindowType.FramelessWindowHint)
     picker.close()
+    window.close()
+
+
+def test_window_buttons_fill_the_bar_and_reach_the_window_corner():
+    from slime_automation.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    bar = window.title_bar
+    for button in (bar.minimize_button, bar.maximize_button, bar.close_button):
+        assert button.mapTo(window, QPoint(0, 0)).y() == 0
+        assert button.height() >= window.workspace_bar.height() - 1
+    close = bar.close_button
+    assert close.mapTo(window, QPoint(close.width(), 0)).x() == window.width()
+    window.close()
+
+
+def test_close_works_at_the_window_corner():
+    from PySide6.QtTest import QTest
+
+    from slime_automation.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    button = window.title_bar.close_button
+    corner = QPoint(button.width() - 1, 0)
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=corner)
+    app.processEvents()
+    assert not window.isVisible()
+
+
+def test_corners_are_drawn_by_the_app_when_windows_does_not(monkeypatch):
+    from slime_automation.ui.main_window import MainWindow
+    from slime_automation.ui.widgets import title_bar
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(title_bar, "round_windows_corners", lambda _id: False)
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    for size in ((900, 600), (1000, 700)):
+        window.resize(*size)
+        app.processEvents()
+        mask = window.mask()
+        assert mask.boundingRect() == window.rect()
+        assert not mask.contains(QPoint(0, 0))
+        assert not mask.contains(window.rect().bottomRight())
+        assert mask.contains(window.rect().center())
+    window.showMaximized()
+    app.processEvents()
+    assert window.mask().isEmpty()
+    window.close()
+
+
+def test_windows_corners_are_left_to_windows_when_it_accepts(monkeypatch):
+    from slime_automation.ui.main_window import MainWindow
+    from slime_automation.ui.widgets import title_bar
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(title_bar, "round_windows_corners", lambda _id: True)
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    assert window.mask().isEmpty()
     window.close()

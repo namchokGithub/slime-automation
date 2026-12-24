@@ -1,5 +1,7 @@
 """Main window and workspace navigation."""
 
+import logging
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt
@@ -34,9 +36,16 @@ from slime_automation.ui.widgets.title_bar import (
     RESIZE_MARGIN,
     FramelessDialogFilter,
     TitleBar,
+    mask_corners,
     resize_edges,
-    round_windows_corners,
+    round_corners,
 )
+
+logger = logging.getLogger("slime_automation.ui")
+
+WORKSPACE_BAR_HEIGHT = 60
+# Clears the run buttons and status line at the bottom of Build Flow.
+NOTIFICATION_BOTTOM_MARGIN = 96
 
 _E = Qt.Edge
 RESIZE_CURSORS = {
@@ -60,8 +69,15 @@ def branding_images() -> Path:
 
 def application_icon() -> QIcon:
     icon = QIcon()
+    if sys.platform == "win32":
+        icon.addFile(str(branding_images() / "rimuru.ico"))
+        if icon.availableSizes():
+            return icon
+        logger.warning("Could not load the Windows icon file. Using the PNG icons.")
     for size in (16, 64, 128, 512):
         icon.addFile(str(branding_images() / f"rimuru-{size}x{size}.png"))
+    if not icon.availableSizes():
+        logger.warning("Could not load the application icon.")
     return icon
 
 
@@ -78,11 +94,13 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.title_bar = TitleBar(self)
+        # One pixel shorter, so the line under the bar stays visible.
+        self.title_bar = TitleBar(self, WORKSPACE_BAR_HEIGHT - 1)
+        self._masks_corners = False
         self._resize_cursor = False
         self.workspace_bar = QWidget()
         self.workspace_bar.setObjectName("workspaceBar")
-        self.workspace_bar.setFixedHeight(60)
+        self.workspace_bar.setFixedHeight(WORKSPACE_BAR_HEIGHT)
         bar = QHBoxLayout(self.workspace_bar)
         bar.setContentsMargins(14, 0, 0, 0)
         bar.setSpacing(5)
@@ -123,7 +141,7 @@ class MainWindow(QMainWindow):
         self.connection_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.connection_button.clicked.connect(lambda: self._navigate("Connect"))
         bar.addWidget(self.connection_button)
-        bar.addWidget(self.title_bar)
+        bar.addWidget(self.title_bar, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.workspace_bar)
         self.pages = QStackedWidget()
         self._close_pending = False
@@ -189,7 +207,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         root.setFocus()  # otherwise the first tab starts with a focus outline
         self.notifications = NotificationHost(
-            root, top_margin=self.workspace_bar.height() + 8
+            root, bottom_margin=NOTIFICATION_BOTTOM_MARGIN
         )
         self._update_connection()
         self._navigate("Run")
@@ -212,10 +230,12 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.brand.setVisible(self.width() >= 800)
+        if self._masks_corners:
+            mask_corners(self)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        round_windows_corners(int(self.winId()))
+        self._masks_corners = round_corners(self)
 
     def _set_resize_cursor(self, edges) -> None:
         shape = RESIZE_CURSORS.get(edges)
@@ -245,7 +265,11 @@ class MainWindow(QMainWindow):
             return super().eventFilter(watched, event)
         handle = self.windowHandle()
         edges = Qt.Edge(0)
-        if not (self.isMaximized() or self.isFullScreen()):
+        if not (
+            self.isMaximized()
+            or self.isFullScreen()
+            or self.title_bar.is_button(watched)
+        ):
             edges = resize_edges(
                 self.mapFromGlobal(event.globalPosition().toPoint()),
                 self.size(),

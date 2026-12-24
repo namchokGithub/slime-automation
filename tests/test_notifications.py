@@ -143,13 +143,24 @@ def test_notify_without_host_only_logs(caplog):
     assert "Nobody listens" in caplog.text
 
 
-def test_host_sits_top_right(window):
+def test_host_sits_bottom_centre_and_follows_resize(window):
     app, root, child, host = window
     notify(child, "Hello", "info")
+    for size in ((800, 600), (1200, 700)):
+        root.resize(*size)
+        app.processEvents()
+        assert abs(host.geometry().center().x() - root.rect().center().x()) <= 1
+        assert root.height() - 60 <= host.geometry().bottom() < root.height()
+
+
+def test_newest_bar_is_at_the_bottom_even_when_repeated(window):
+    app, _, child, host = window
+    for message in ("first", "second", "first"):
+        notify(child, message, "info")
     app.processEvents()
-    assert host.geometry().right() <= root.width()
-    assert host.geometry().right() >= root.width() - 40
-    assert host.geometry().top() <= 60
+    lowest = max(host.bars(), key=lambda bar: bar.y())
+    assert lowest.message.text() == "first"
+    assert len(host.bars()) == 2
 
 
 def test_bars_are_tall_enough_to_read(window):
