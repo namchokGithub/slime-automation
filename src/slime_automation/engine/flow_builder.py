@@ -421,6 +421,17 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
     return [wait, tap]
 
 
+def step_owners(draft: FlowDraft) -> list[int]:
+    """The index in `draft.items` that each step of the workflow belongs to."""
+    return [
+        index
+        for index, item in enumerate(draft.items)
+        for _ in (
+            step_data(draft.flow_id, item) if isinstance(item, VisualStep) else (item,)
+        )
+    ]
+
+
 def to_workflow_data(draft: FlowDraft) -> dict:
     if not re.fullmatch(FLOW_ID_PATTERN, draft.flow_id or ""):
         raise ValueError("Flow ID must be 1–64 letters, digits, '_' or '-'.")

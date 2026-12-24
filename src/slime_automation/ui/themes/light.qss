@@ -129,7 +129,7 @@ QWidget#runStageBody { background: #F5F8FC; }
 QWidget#runControls, QWidget#runControls QLabel, QWidget#runActivity QLabel,
 QWidget#runLibrary QLabel, QFrame#builderToolbar QLabel, QFrame#builderPane QLabel,
 QFrame#builderCanvas QLabel { background: transparent; }
-QLabel#runTitle { font-size: 44px; font-weight: 700; }
+QLabel#runTitle { font-size: 28px; font-weight: 700; }
 QLabel#runDetails { color: #41546E; font-size: 14px; }
 QLabel#runState { background: #DCEFE5; color: #205D45; border-radius: 4px; padding: 3px 8px; font-weight: 600; }
 QWidget#runControls QLabel#runState, QWidget#runActivity QLabel#runState { background: #DCEFE5; }
@@ -151,3 +151,10 @@ QWidget#runControls QLabel#runState[tone="neutral"], QWidget#runActivity QLabel#
 QWidget#runControls QLabel#runState[tone="error"], QWidget#runActivity QLabel#runState[tone="error"] { background: #F8E1E5; color: #852C3D; }
 QPushButton#connectionButton[connected="true"] { color: #137049; }
 QPushButton#zoomButton { padding-left: 0; padding-right: 0; }
+
+QScrollArea#runSteps, QWidget#runStepsBody { background: #F5F8FC; }
+QFrame#runStep { background: #EDF2F8; border: 1px solid transparent; border-radius: 6px; }
+QFrame#runStep QLabel { background: transparent; }
+QFrame#runStep[state="running"] { background: #D6E7FE; }
+QFrame#runStep[state="error"] { background: #F8E1E5; }
+QFrame#runStep[state="running"] QLabel#runStepTitle, QFrame#runStep[state="error"] QLabel#runStepTitle { font-weight: 600; }

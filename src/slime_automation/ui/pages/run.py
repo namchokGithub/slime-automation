@@ -9,16 +9,24 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from slime_automation.engine.flow_builder import from_workflow
+from slime_automation.engine.flow_builder import (
+    describe_step,
+    from_workflow,
+    step_owners,
+)
+from slime_automation.engine.models import Condition, Loop, Workflow
+from slime_automation.engine.runner import StepProgress
 from slime_automation.storage.bundles import BundleError
 from slime_automation.storage.workflows import WorkflowEntry, WorkflowStoreError
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
 from slime_automation.ui.widgets.notifications import notify
+from slime_automation.ui.widgets.run_steps import RunSteps
+
+IDLE_ACTIVITY = "The result of the run will appear here."
 
 
 class RunPage(QWidget):
@@ -73,25 +81,23 @@ class RunPage(QWidget):
         workspace_box = QVBoxLayout(workspace)
         workspace_box.setContentsMargins(0, 0, 0, 0)
         workspace_box.setSpacing(0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setObjectName("runStage")
         stage = QWidget()
         stage.setObjectName("runStageBody")
-        stage_box = QHBoxLayout(stage)
-        stage_box.setContentsMargins(28, 22, 28, 22)
-        stage_box.addStretch(1)
+        stage_box = QVBoxLayout(stage)
+        stage_box.setContentsMargins(24, 20, 24, 12)
+        stage_box.setSpacing(12)
         controls = QWidget()
         controls.setObjectName("runControls")
-        controls.setMaximumWidth(510)
         box = QVBoxLayout(controls)
         box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(12)
-        box.addStretch(1)
+        box.setSpacing(8)
         self.state = self._label("", "runState")
-        box.addWidget(self.state, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.state.setWordWrap(False)
         self.heading = self._label("", "runTitle")
-        box.addWidget(self.heading)
+        title_row = QHBoxLayout()
+        title_row.addWidget(self.heading, 1)
+        title_row.addWidget(self.state, alignment=Qt.AlignmentFlag.AlignTop)
+        box.addLayout(title_row)
         self.details = self._label("", "runDetails")
         box.addWidget(self.details)
         buttons = QHBoxLayout()
@@ -116,11 +122,10 @@ class RunPage(QWidget):
         box.addLayout(buttons)
         self.hint = self._label("", "hint")
         box.addWidget(self.hint)
-        box.addStretch(1)
-        stage_box.addWidget(controls, 6)
-        stage_box.addStretch(1)
-        scroll.setWidget(stage)
-        workspace_box.addWidget(scroll, 1)
+        stage_box.addWidget(controls)
+        self.steps = RunSteps()
+        stage_box.addWidget(self.steps, 1)
+        workspace_box.addWidget(stage, 1)
 
         activity = QWidget()
         activity.setObjectName("runActivity")
@@ -135,9 +140,7 @@ class RunPage(QWidget):
         self._set_state(self.result, "Idle", "neutral")
         status_row.addWidget(self.result)
         activity_box.addLayout(status_row)
-        self.activity = self._label(
-            "The current step and result will appear here.", "hint"
-        )
+        self.activity = self._label(IDLE_ACTIVITY, "hint")
         activity_box.addWidget(self.activity)
         self.failure_image = QPushButton("View failure image")
         self.failure_image.clicked.connect(builder.view_diagnostic)
@@ -145,9 +148,16 @@ class RunPage(QWidget):
         workspace_box.addWidget(activity)
         layout.addWidget(workspace, 5)
 
-        builder.running_changed.connect(self.update_controls)
+        self.shown: Workflow | None = None  # the flow in the step list
+        self.owners: list[int] = []
+        self.names: tuple[dict[str, str], dict[str, str]] = ({}, {})
+        self.position = ""
+        self.branch = ""
+        self.has_result = False
+        builder.running_changed.connect(self._running_changed)
+        builder.step_progress.connect(self._show_progress)
         builder.activity_changed.connect(self._show_activity)
-        builder.elapsed_changed.connect(self.elapsed.setText)
+        builder.elapsed_changed.connect(self._show_elapsed)
         self.refresh()
 
     @staticmethod
@@ -167,7 +177,8 @@ class RunPage(QWidget):
         item = self.flows.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
 
-    def refresh(self) -> None:
+    def refresh(self, flow_id: str | None = None) -> None:
+        """Read the saved flows again; select `flow_id` or keep the selection."""
         previous = self._entry()
         try:
             entries = [
@@ -193,6 +204,9 @@ class RunPage(QWidget):
                 self.flows.addItem(item)
                 if previous is not None and entry.path == previous.path:
                     self.flows.setCurrentItem(item)
+            for row in range(self.flows.count()):
+                if self.flows.item(row).toolTip() == flow_id:
+                    self.flows.setCurrentRow(row)
             if self.flows.currentItem() is None and self.flows.count():
                 self.flows.setCurrentRow(0)
         self.library_hint.setVisible(not self.flows.count())
@@ -210,9 +224,11 @@ class RunPage(QWidget):
             or self.builder.devices.busy
             or self.builder.is_other_busy()
         )
+        if workflow != self.shown:
+            self._show_flow(workflow)
         self.heading.setText(workflow.name if workflow else "Run a flow")
         if workflow:
-            count = len(from_workflow(workflow).items)  # the steps Build Flow shows
+            count = len(self.steps.rows)  # the steps Build Flow shows
             steps = f"{count} {'step' if count == 1 else 'steps'}"
             self.details.setText(
                 f"{serial or 'No device selected'}   ·   {steps}   ·   {workflow.timeout:g} s limit"
@@ -249,10 +265,89 @@ class RunPage(QWidget):
         self.edit_button.setVisible(entry is not None and worker is None)
         self.edit_button.setEnabled(not busy)
         self.failure_image.setVisible(
-            worker is None and self.builder.diagnostic_record is not None
+            worker is None
+            and self.has_result
+            and self.builder.diagnostic_record is not None
         )
 
+    # ----- progress -------------------------------------------------------------
+
+    def _show_flow(self, workflow: Workflow | None) -> None:
+        """List a flow's steps and clear the result of the last run."""
+        self.shown = workflow
+        self.has_result = False
+        self.position = ""
+        self.elapsed.clear()
+        self.activity.setText(IDLE_ACTIVITY)
+        self._set_state(self.result, "Idle", "neutral")
+        if workflow is None:
+            self.owners = []
+            self.steps.show_steps([])
+            return
+        draft = from_workflow(workflow)
+        self.owners = step_owners(draft)
+        self.names = self.builder.step_names()
+        self.steps.show_steps(self.builder.step_overview(draft))
+
+    def _running_changed(self, running: bool) -> None:
+        if running:
+            self._show_flow(self.builder.run_worker.workflow)
+            self.refresh(self.shown.id)
+        else:
+            self.update_controls()
+
+    def _show_elapsed(self, text: str) -> None:
+        if self.builder.run_worker is not None:
+            self.elapsed.setText(text)
+            self.steps.tick()
+
+    def _where(self, progress: StepProgress) -> list[str]:
+        """The rounds, branches, and flows around a nested step."""
+        parts = []
+        for step, number in progress.within:
+            if isinstance(step, Loop):
+                parts.append(f"Round {number} of {step.count}")
+            elif isinstance(step, Condition):
+                parts.append("Then" if number else "Else")
+            else:
+                parts.append(self.names[1].get(step.workflow, step.workflow))
+        return parts
+
+    def _show_progress(self, progress: StepProgress) -> None:
+        index = self.owners[progress.index]
+        where = self._where(progress)
+        # A main step made of one engine step is already described by its title.
+        nested = progress.within and progress.within[-1][0] is not progress.step
+        if nested or self.owners.count(index) > 1:
+            where.append(
+                describe_step(progress.step.model_dump(mode="json"), *self.names)
+            )
+        if index != self.steps.current:
+            self._leave_step()
+        self.steps.advance(index, " · ".join(where))
+        self.branch = where[0] if progress.within else ""
+        # Row numbers are not positions once steps are reordered, so add the name.
+        name = self.steps.rows[index].title.text().partition(" · ")[2]
+        self.position = f"Step {index + 1} of {len(self.steps.rows)} ({name})"
+        if self.builder.stop_button.isEnabled():
+            self.activity.setText(self.position)
+
+    def _leave_step(self) -> None:
+        """Mark the running step as done, keeping its last round or branch."""
+        self.steps.finish("success", self.branch)
+
     def _show_activity(self, state: str, message: str) -> None:
+        if state == "running":
+            message = self.position or message
+        elif state == "completed":
+            self._leave_step()
+            count = len(self.steps.rows)
+            message = f"{message} {count} of {count} steps done."
+        elif state in ("failed", "stopped"):
+            self.steps.finish("error" if state == "failed" else "stopped")
+            if self.position:
+                message = f"{self.position}: {message}"
+        self.has_result = state in ("completed", "failed", "stopped")
         self.activity.setText(message)
         tone = {"completed": "success", "failed": "error"}.get(state, "neutral")
         self._set_state(self.result, state.title(), tone)

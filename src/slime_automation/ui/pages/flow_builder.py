@@ -301,6 +301,7 @@ class FitCropView(CropView):
 class FlowBuilderPage(QWidget):
     running_changed = Signal(bool)
     activity_changed = Signal(str, str)
+    step_progress = Signal(object)  # StepProgress
     elapsed_changed = Signal(str)
     idle = Signal()
 
@@ -2571,13 +2572,21 @@ class FlowBuilderPage(QWidget):
     def _selected(self) -> int:
         return self.step_list.currentRow()
 
-    def _thumbnail(self, step: VisualStep, records: dict[str, Template]) -> QIcon:
-        names = step_templates(self.draft.flow_id, step)
+    @staticmethod
+    def _thumbnail(
+        flow_id: str,
+        step: VisualStep,
+        records: dict[str, Template],
+        pending: dict[str, bytes],
+    ) -> QIcon:
+        if step.kind not in ("tap_image", "tap_point", "wait_image"):
+            return QIcon()
+        names = step_templates(flow_id, step)
         name = names.get("target") or names.get("check")
         if name is None:
             return QIcon()
-        if name in self.pending_images:
-            return QIcon(QPixmap.fromImage(QImage.fromData(self.pending_images[name])))
+        if name in pending:
+            return QIcon(QPixmap.fromImage(QImage.fromData(pending[name])))
         return QIcon(str(records[name].path)) if name in records else QIcon()
 
     @staticmethod
@@ -2609,33 +2618,62 @@ class FlowBuilderPage(QWidget):
             lines.append(f"… {len(steps) - MAX_BRANCH_LINES} more")
         return [f"      {line}" for line in lines or ["No steps"]]
 
+    @classmethod
+    def _step_title(
+        cls,
+        item: VisualStep | LockedStep,
+        labels: dict[str, str],
+        flows: dict[str, str],
+    ) -> str:
+        if isinstance(item, LockedStep):
+            return f"{item.data.get('id')} · {item.data.get('action')}"
+        detail = cls._step_detail(item, labels, flows)
+        if item.label:
+            detail = f"{item.label} ({detail})"
+        return f"{item.number:02d} · {detail}"
+
+    def _step_images(self) -> dict[str, Template]:
+        try:
+            return {t.ref: t for t in self.templates.list()}
+        except OSError:
+            return {}
+
+    def step_names(self) -> tuple[dict[str, str], dict[str, str]]:
+        """Names of the images and flows that steps refer to."""
+        labels = {ref: record.label for ref, record in self._step_images().items()}
+        try:
+            entries = self.workflows.list()
+        except OSError:
+            entries = []
+        return labels, {e.workflow.id: e.workflow.name for e in entries if e.workflow}
+
+    def step_overview(self, draft: FlowDraft) -> list[tuple[str, QIcon]]:
+        """The title and image of each step of a saved flow."""
+        records = self._step_images()
+        labels, flows = self.step_names()
+        return [
+            (
+                self._step_title(item, labels, flows),
+                self._thumbnail(draft.flow_id, item, records, {})
+                if isinstance(item, VisualStep)
+                else QIcon(),
+            )
+            for item in draft.items
+        ]
+
     def _render_steps(self, select: int = -1) -> None:
         self.step_list.clear()
         if self.draft is None:
             return
-        try:
-            records = {t.ref: t for t in self.templates.list()}
-        except OSError:
-            records = {}
-        try:
-            flows = {
-                e.workflow.id: e.workflow.name
-                for e in self.workflows.list()
-                if e.workflow
-            }
-        except OSError:
-            flows = {}
-        labels = {ref: record.label for ref, record in records.items()}
+        records = self._step_images()
+        labels, flows = self.step_names()
         for item in self.draft.items:
             if isinstance(item, LockedStep):
-                text = f"{item.data.get('id')} · {item.data.get('action')} (kept as is)"
-                row = QListWidgetItem(text)
+                title = self._step_title(item, labels, flows)
+                row = QListWidgetItem(f"{title} (kept as is)")
                 row.setForeground(QColor("#8193a2"))
             else:
-                detail = self._step_detail(item, labels, flows)
-                if item.label:
-                    detail = f"{item.label} ({detail})"
-                lines = [f"{item.number:02d} · {detail}"]
+                lines = [self._step_title(item, labels, flows)]
                 if item.kind == "condition":
                     lines += [
                         "   Then",
@@ -2646,8 +2684,11 @@ class FlowBuilderPage(QWidget):
                 elif item.kind == "repeat":
                     lines += self._nested_lines(item.repeat_steps, labels, flows)
                 row = QListWidgetItem("\n".join(lines))
-                if item.kind in ("tap_image", "tap_point", "wait_image"):
-                    row.setIcon(self._thumbnail(item, records))
+                row.setIcon(
+                    self._thumbnail(
+                        self.draft.flow_id, item, records, self.pending_images
+                    )
+                )
             row.setData(Qt.ItemDataRole.UserRole, item)
             row.setToolTip(row.text())
             self.step_list.addItem(row)
@@ -2903,6 +2944,7 @@ class FlowBuilderPage(QWidget):
             cleanup=cleanup,
         )
         worker.progress.connect(self._progress)
+        worker.step_progress.connect(self.step_progress)
         worker.outcome.connect(self._outcome)
         worker.diagnostic.connect(self._save_diagnostic)
         worker.finished.connect(self._finished)
@@ -2999,6 +3041,7 @@ class FlowBuilderPage(QWidget):
 
 class FlowRunWorker(QThread):
     progress = Signal(str, str, int)
+    step_progress = Signal(object)  # StepProgress
     outcome = Signal(str, str)
     diagnostic = Signal(bytes, str, str)
 
@@ -3018,7 +3061,11 @@ class FlowRunWorker(QThread):
         self.cleanup = cleanup
         self.current_step_id = ""
         self.runner = WorkflowRunner(
-            adapter, children, on_step=self._step_started, poll_interval=poll_interval
+            adapter,
+            children,
+            on_step=self._step_started,
+            on_progress=self.step_progress.emit,
+            poll_interval=poll_interval,
         )
         if hasattr(adapter, "cancelled") and adapter.cancelled is None:
             adapter.cancelled = lambda: self.runner.stopped

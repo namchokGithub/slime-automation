@@ -20,6 +20,7 @@ from slime_automation.engine.models import (
     Wait,
     WaitFor,
     Workflow,
+    WorkflowStep,
 )
 
 
@@ -41,6 +42,22 @@ class DetectionEvent:
     count: int
     center: tuple[int, int] | None = None
     role: str = "template"
+
+
+@dataclass(frozen=True)
+class StepProgress:
+    """Where a run is.
+
+    `index` is the position in the main workflow's steps. `step` is the engine step
+    that started, which may be nested. `within` lists the steps around it, outermost
+    first, each with a number: the round of a loop, 1 or 0 for a condition's Then or
+    Else, and 0 for a called workflow. A condition is reported again, inside itself,
+    once its branch is known.
+    """
+
+    index: int
+    step: WorkflowStep
+    within: tuple[tuple[WorkflowStep, int], ...] = ()
 
 
 class DeviceAdapter(Protocol):
@@ -68,6 +85,7 @@ class WorkflowRunner:
         poll_interval: float = 0.25,
         on_step: Callable[[str, str, int], None] | None = None,
         on_detection: Callable[[DetectionEvent], None] | None = None,
+        on_progress: Callable[[StepProgress], None] | None = None,
     ) -> None:
         if not 0.01 <= poll_interval <= 10:
             raise ValueError("Poll interval must be between .01 and 10 seconds.")
@@ -76,6 +94,8 @@ class WorkflowRunner:
         self.poll_interval = poll_interval
         self.on_step = on_step
         self.on_detection = on_detection
+        self.on_progress = on_progress
+        self._index = 0
         self.control = threading.Condition()
         self.paused = False
         self.pause_epoch = 0
@@ -282,16 +302,29 @@ class WorkflowRunner:
                 )
             )
 
+    def _report_progress(self, step, within) -> None:
+        if self.on_progress:
+            self.on_progress(StepProgress(self._index, step, within))
+
     def _execute(
-        self, steps, serial: str, dry_run: bool, deadline: float, limit: int
+        self,
+        steps,
+        serial: str,
+        dry_run: bool,
+        deadline: float,
+        limit: int,
+        within: tuple[tuple[WorkflowStep, int], ...] = (),
     ) -> None:
-        for step in steps:
+        for position, step in enumerate(steps):
             self._check(serial, deadline)
             self.count += 1
             if self.count > limit:
                 raise WorkflowError("Maximum step limit reached.")
             if self.on_step:
                 self.on_step(step.id, step.action, self.count)
+            if not within:
+                self._index = position
+            self._report_progress(step, within)
             if isinstance(step, Stop):
                 raise WorkflowStopped("Workflow stopped by stop step.")
             if isinstance(step, Wait):
@@ -349,16 +382,26 @@ class WorkflowRunner:
                     "found" if found else "not_found",
                     match,
                 )
+                branch = (*within, (step, int(found)))
+                self._report_progress(step, branch)
                 self._execute(
                     step.then if found else step.otherwise,
                     serial,
                     dry_run,
                     deadline,
                     limit,
+                    branch,
                 )
             elif isinstance(step, Loop):
-                for _ in range(step.count):
-                    self._execute(step.steps, serial, dry_run, deadline, limit)
+                for number in range(1, step.count + 1):
+                    self._execute(
+                        step.steps,
+                        serial,
+                        dry_run,
+                        deadline,
+                        limit,
+                        (*within, (step, number)),
+                    )
             elif isinstance(step, RunWorkflow):
                 child = self.workflows[step.workflow]
                 self._execute(
@@ -367,6 +410,7 @@ class WorkflowRunner:
                     dry_run,
                     min(deadline, time.monotonic() + child.timeout),
                     min(limit, self.count + child.max_steps),
+                    (*within, (step, 0)),
                 )
             elif isinstance(step, (Tap, TapTemplate, Swipe)):
                 while True:
