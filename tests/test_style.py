@@ -5,8 +5,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from pathlib import Path
 
+import pytest
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
+from slime_automation.ui import style
 from slime_automation.ui.style import (
     apply_platform_style,
     preferred_font_family,
@@ -35,11 +38,36 @@ def test_stylesheet_styles_spin_and_combo_subcontrols():
         assert selector in sheet
 
 
-def test_preferred_font_family_is_installed():
-    QApplication.instance() or QApplication([])
-    from PySide6.QtGui import QFontDatabase
+@pytest.mark.parametrize(
+    ("platform", "installed", "expected"),
+    [
+        (
+            "win32",
+            ["Arial", "Segoe UI", "Segoe UI Variable Text"],
+            "Segoe UI Variable Text",
+        ),
+        ("win32", ["Arial", "Segoe UI"], "Segoe UI"),
+        ("darwin", ["Arial", "Segoe UI", "System"], "System"),
+        ("linux", ["Arial", "Noto Sans"], "Noto Sans"),
+        ("win32", [], "System"),
+    ],
+)
+def test_preferred_font_family_is_installed(monkeypatch, platform, installed, expected):
+    # The offscreen platform on Windows lists no fonts, so supply them here.
+    class Fonts:
+        SystemFont = QFontDatabase.SystemFont
 
-    assert preferred_font_family() in QFontDatabase.families()
+        @staticmethod
+        def families():
+            return installed
+
+        @staticmethod
+        def systemFont(_kind):
+            return QFont("System")
+
+    monkeypatch.setattr(style, "QFontDatabase", Fonts)
+    monkeypatch.setattr(style.sys, "platform", platform)
+    assert preferred_font_family() == expected
 
 
 def test_apply_platform_style_uses_fusion():
