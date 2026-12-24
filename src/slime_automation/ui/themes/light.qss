@@ -151,3 +151,5 @@ QToolButton#disclosure:focus { border: 1px solid #235B9A; }
 
 QWidget#runControls QLabel#runState[tone="neutral"], QWidget#runActivity QLabel#runState[tone="neutral"] { background: #DFE8F7; color: #28486E; }
 QWidget#runControls QLabel#runState[tone="error"], QWidget#runActivity QLabel#runState[tone="error"] { background: #F8E1E5; color: #852C3D; }
+QPushButton#connectionButton[connected="true"] { color: #137049; }
+QPushButton#zoomButton { padding-left: 0; padding-right: 0; }

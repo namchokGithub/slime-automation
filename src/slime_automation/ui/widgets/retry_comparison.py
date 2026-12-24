@@ -41,7 +41,7 @@ class RetryComparison(QGroupBox):
         self.generation = 0
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Compare templates and experimentally read the count with Windows OCR. Verify the number in the screenshot. This does not check the result-screen marker or change the Dashboard's 0.80 threshold."
+            "Compare templates and experimentally read the count with Windows OCR. Verify the number in the screenshot. This does not check the result-screen marker or change the retry check's 0.80 threshold."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -348,7 +348,7 @@ class RetryComparison(QGroupBox):
             elif not suggestion:
                 guidance = "No threshold separates these labeled examples. Review the templates and screenshots."
             else:
-                guidance = f"Trial range for labeled examples: {suggestion[0]:.3f}–{suggestion[1]:.3f} (0.001 steps). Validate with more screenshots; this does not set the Dashboard threshold."
+                guidance = f"Trial range for labeled examples: {suggestion[0]:.3f}–{suggestion[1]:.3f} (0.001 steps). Validate with more screenshots; this does not set the retry check threshold."
         self.guidance.setText(
             guidance + " Scores are displayed rounded; decisions use full precision."
         )

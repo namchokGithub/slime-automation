@@ -65,7 +65,7 @@ The other **Drag draws** options create an image for one step only.
 
 ### Step images and settings
 
-**Advanced settings** holds the screen check, the next-screen check, the wait limit, and the match threshold. It is closed at first, and its label names every setting that differs from the default. Choosing an area for the screen check or the next screen turns on that setting.
+**Advanced settings** holds the screen check, the next-screen check, the wait limit, and the match threshold. It is closed at first, and the text below it names every setting that differs from the default. Choosing an area for the screen check or the next screen turns on that setting.
 
 An optional next-screen image becomes `expected_next`. An optional step name is stored as `name` on the tap, wait, or condition step. Images for one step only are named `<flow_id>__sNN_<target|check|next>` with category equal to the flow ID; Save deletes only templates in that category that the flow no longer uses, and refuses names already used by templates outside the flow. Steps not made in Flow Builder are kept unchanged and shown as locked rows. A flow can have at most 99 builder steps. The runner checks screens at a fixed 0.80, so the Flow Builder threshold range is 0.80–1.00. Flow IDs are limited to 64 characters so template names fit the 80-character identifier limit.
 

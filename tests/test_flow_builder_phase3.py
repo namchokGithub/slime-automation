@@ -119,10 +119,10 @@ def test_find_and_tap_can_become_wait_for_image(page, source):  # noqa: F811
 
 def test_advanced_settings_are_hidden_but_changes_are_named(page):  # noqa: F811
     assert page.advanced_box.isHidden()
-    assert page.advanced_button.text() == "Advanced settings"
+    assert page.advanced_summary.isHidden()
     page.threshold.setValue(0.9)
     page.has_next.setChecked(True)
-    text = page.advanced_button.text()
+    text = page.advanced_summary.text()
     assert "threshold 0.90" in text and "next screen" in text
     page.advanced_button.click()
     assert not page.advanced_box.isHidden()

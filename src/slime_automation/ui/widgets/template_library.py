@@ -133,7 +133,7 @@ class TemplateLibrary(QWidget):
             return
         self.details.setText(
             f"{item.name} · {item.category or 'Uncategorized'} · threshold {item.threshold:.2f}"
-            + (" · Redraw or delete this Button in Flow Builder." if item.key else "")
+            + (" · Redraw or delete this Button in Build Flow." if item.key else "")
         )
         pixmap = QPixmap(str(item.path))
         self.preview.setPixmap(

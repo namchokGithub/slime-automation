@@ -122,7 +122,7 @@ class DashboardPage(QWidget):
         retry_inspector=None,
     ):
         super().__init__()
-        self.setWindowTitle("Dashboard")
+        self.setWindowTitle("Dry run & retry check")
         self.devices = devices
         self.workflows = workflows or WorkflowStore(
             Path.cwd() / ".slime-automation" / "workflows", Path.cwd() / "workflows"

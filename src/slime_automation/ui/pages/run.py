@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slime_automation.engine.flow_builder import from_workflow
 from slime_automation.storage.workflows import WorkflowEntry
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
 from slime_automation.ui.widgets.notifications import notify
@@ -198,7 +199,7 @@ class RunPage(QWidget):
         )
         self.heading.setText(workflow.name if workflow else "Run a flow")
         if workflow:
-            count = len(workflow.steps)
+            count = len(from_workflow(workflow).items)  # the steps Build Flow shows
             steps = f"{count} {'step' if count == 1 else 'steps'}"
             self.details.setText(
                 f"{serial or 'No device selected'}   ·   {steps}   ·   {workflow.timeout:g} s limit"

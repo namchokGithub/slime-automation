@@ -374,7 +374,7 @@ class FlowBuilderPage(QWidget):
         outer.addWidget(scroll)
         content = QWidget()
         content.setObjectName("builderWorkspace")
-        content.setMinimumWidth(890)
+        content.setMinimumWidth(900)
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -420,7 +420,7 @@ class FlowBuilderPage(QWidget):
 
         left_card, left = self._card()
         left_card.setObjectName("builderPane")
-        left_card.setMinimumWidth(200)
+        left_card.setMinimumWidth(230)
         left.addWidget(self._section("Steps"))
         self.step_list = QListWidget()
         self.step_list.setObjectName("stepList")
@@ -428,7 +428,12 @@ class FlowBuilderPage(QWidget):
         self.step_list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.step_list.currentRowChanged.connect(self._step_selected)
         self.step_list.model().rowsMoved.connect(self._steps_reordered)
-        self.step_list.setIconSize(QSize(64, 40))
+        self.step_list.setIconSize(QSize(52, 34))
+        # Keep the end of a long row: it names the Button.
+        self.step_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.step_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         left.addWidget(self.step_list, 1)
         moves = QHBoxLayout()
         self.up_button = QPushButton("Up")
@@ -523,8 +528,10 @@ class FlowBuilderPage(QWidget):
         self.zoom_in_button.setFixedWidth(34)
         self.zoom_in_button.clicked.connect(lambda: self._zoom(1.25))
         self.zoom_fit_button = QPushButton("Fit")
+        self.zoom_fit_button.setFixedWidth(44)
         self.zoom_fit_button.clicked.connect(self._zoom_fit)
         self.zoom_100_button = QPushButton("100%")
+        self.zoom_100_button.setFixedWidth(56)
         self.zoom_100_button.clicked.connect(self._zoom_100)
         for button in (
             self.zoom_out_button,
@@ -532,6 +539,7 @@ class FlowBuilderPage(QWidget):
             self.zoom_fit_button,
             self.zoom_100_button,
         ):
+            button.setObjectName("zoomButton")
             button.setAccessibleName(button.toolTip() or button.text())
         image_box.addLayout(draw_row)
         self.image_area = QVBoxLayout()
@@ -617,6 +625,7 @@ class FlowBuilderPage(QWidget):
         settings.addWidget(self.condition_box)
         self.advanced_button = QToolButton()
         self.advanced_button.setObjectName("disclosure")
+        self.advanced_button.setText("Advanced settings")
         self.advanced_button.setCheckable(True)
         self.advanced_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
@@ -624,6 +633,10 @@ class FlowBuilderPage(QWidget):
         self.advanced_button.setArrowType(Qt.ArrowType.RightArrow)
         self.advanced_button.toggled.connect(self._show_advanced)
         settings.addWidget(self.advanced_button)
+        self.advanced_summary = QLabel()
+        self.advanced_summary.setObjectName("hint")
+        self.advanced_summary.setWordWrap(True)
+        settings.addWidget(self.advanced_summary)
         self.advanced_box = QWidget()
         self.advanced_box.setObjectName("cardSection")
         advanced = QGridLayout(self.advanced_box)
@@ -672,6 +685,8 @@ class FlowBuilderPage(QWidget):
             tile_layout.setSpacing(2)
             caption = QLabel(label_text)
             caption.setObjectName("hint")
+            caption.setWordWrap(True)
+            caption.setFixedWidth(66)
             thumb = QLabel()
             thumb.setObjectName("stepPreviewThumb")
             thumb.setFixedSize(66, 42)
@@ -681,7 +696,7 @@ class FlowBuilderPage(QWidget):
             tile.hide()
             self.step_preview_labels[role] = thumb
             self.step_preview_cards[role] = tile
-            preview_row.addWidget(tile)
+            preview_row.addWidget(tile, alignment=Qt.AlignmentFlag.AlignBottom)
         preview_row.addStretch()
         preview_outer.addLayout(preview_row)
         self.step_preview_box.hide()
@@ -695,17 +710,23 @@ class FlowBuilderPage(QWidget):
         self.update_button.clicked.connect(self.update_step)
         step_buttons.addWidget(self.add_button)
         step_buttons.addWidget(self.update_button)
-        settings.addLayout(step_buttons)
         settings.addStretch(1)
-        inspector = QScrollArea()
-        inspector.setWidgetResizable(True)
-        inspector.setMinimumWidth(245)
-        inspector.setWidget(settings_card)
-        splitter.addWidget(inspector)
+        self.inspector = QScrollArea()
+        self.inspector.setWidgetResizable(True)
+        self.inspector.setWidget(settings_card)
+        # The step buttons stay visible while the settings scroll.
+        settings_pane, pane = self._card()
+        settings_pane.setObjectName("builderPane")
+        settings_pane.setMinimumWidth(245)
+        pane.setContentsMargins(0, 0, 0, 0)
+        pane.addWidget(self.inspector, 1)
+        step_buttons.setContentsMargins(14, 0, 14, 12)
+        pane.addLayout(step_buttons)
+        splitter.addWidget(settings_pane)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
-        splitter.setSizes([230, 650, 260])
+        splitter.setSizes([250, 630, 265])
 
         run_card, self.run_bar = self._card(QHBoxLayout)
         run_card.setObjectName("builderToolbar")
@@ -772,6 +793,12 @@ class FlowBuilderPage(QWidget):
             index = self.flow_select.findData(str(current))
             if index >= 0:
                 self.flow_select.setCurrentIndex(index)
+            elif not current.exists():
+                # Deleted on another page. Keep the draft so it can be saved again.
+                self.entry_path = None
+                self.expected = None
+                self.dirty = True
+                self._show_unsaved_in_select()
 
     def _show_unsaved_in_select(self) -> None:
         if self.draft is None:
@@ -1697,7 +1724,8 @@ class FlowBuilderPage(QWidget):
             changes.append(f"wait {self.step_timeout.value():g} s")
         if round(self.threshold.value(), 2) != SCREEN_THRESHOLD:
             changes.append(f"threshold {self.threshold.value():.2f}")
-        self.advanced_button.setText(" · ".join(["Advanced settings", *changes]))
+        self.advanced_summary.setText(" · ".join(changes))
+        self.advanced_summary.setVisible(bool(changes))
 
     def _use_role(self, role: str) -> None:
         """Turn on the setting that an area chosen on the image needs."""
@@ -2180,6 +2208,7 @@ class FlowBuilderPage(QWidget):
                 )
                 row = QListWidgetItem(self._thumbnail(item, records), text)
             row.setData(Qt.ItemDataRole.UserRole, item)
+            row.setToolTip(row.text())
             self.step_list.addItem(row)
         if select >= 0:
             self.step_list.setCurrentRow(select)

@@ -52,7 +52,7 @@ class DevicesPage(QWidget):
         self, client_factory=AdbClient, settings_path: Path | None = None
     ) -> None:
         super().__init__()
-        self.setWindowTitle("Devices")
+        self.setWindowTitle("Connect")
         self.client_factory = client_factory
         self.settings_path = (
             settings_path or Path.cwd() / ".slime-automation" / "settings.json"
@@ -299,17 +299,24 @@ class DevicesPage(QWidget):
         if not self.busy:
             self._set_enabled(True)
 
+    def _list_devices(self, devices) -> None:
+        self.device_list.clear()
+        for device in devices:
+            online = device.state == "device"
+            self.device_list.addItem(
+                f"{device.serial}  ·  {device.state}  {device.details}".rstrip(),
+                device.serial if online else None,
+            )
+            if not online:
+                row = self.device_list.count() - 1
+                self.device_list.model().item(row).setEnabled(False)
+
     def refresh_devices(self) -> None:
         client = self.client_factory(self.adb_path.text())
 
         def show(devices):
             selected = self.device_list.currentData()
-            self.device_list.clear()
-            for device in devices:
-                self.device_list.addItem(
-                    f"{device.serial}  ·  {device.state}  {device.details}",
-                    device.serial if device.state == "device" else None,
-                )
+            self._list_devices(devices)
             index = self.device_list.findData(selected) if selected else -1
             self.device_list.setCurrentIndex(index if index >= 0 else -1)
             notify(
@@ -333,16 +340,13 @@ class DevicesPage(QWidget):
 
         def show(result):
             message, devices = result
-            self.device_list.clear()
-            for device in devices:
-                self.device_list.addItem(
-                    f"{device.serial}  ·  {device.state}  {device.details}",
-                    device.serial if device.state == "device" else None,
-                )
-            self.device_list.setCurrentIndex(-1)
+            self._list_devices(devices)
+            # The user named this device, so it does not need a second selection.
+            index = self.device_list.findData(f"{host.strip()}:{port}")
+            self.device_list.setCurrentIndex(index)
             notify(
                 self,
-                message + " Select an online device.",
+                message + (" Select an online device." if index < 0 else ""),
                 "success",
                 status=self.status,
             )

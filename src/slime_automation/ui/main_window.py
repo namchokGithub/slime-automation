@@ -101,9 +101,9 @@ class MainWindow(QMainWindow):
             )
         )
         bar.addWidget(logo)
-        brand = QLabel("Slime Automation")
-        brand.setObjectName("brand")
-        bar.addWidget(brand)
+        self.brand = QLabel("Slime Automation")
+        self.brand.setObjectName("brand")
+        bar.addWidget(self.brand)
         bar.addSpacing(10)
         self.navigation = QButtonGroup(self)
         self.tools_menu = QMenu(self)
@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
             button = QPushButton(name)
             button.setObjectName("workspaceTab")
             button.setCheckable(True)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             bar.addWidget(button)
             self.navigation.addButton(button)
             if name == "Tools":
@@ -122,6 +123,7 @@ class MainWindow(QMainWindow):
         bar.addStretch(1)
         self.connection_button = QPushButton()
         self.connection_button.setObjectName("connectionButton")
+        self.connection_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.connection_button.clicked.connect(lambda: self._navigate("Connect"))
         bar.addWidget(self.connection_button)
         bar.addWidget(self.title_bar)
@@ -197,8 +199,11 @@ class MainWindow(QMainWindow):
                 action.triggered.connect(
                     lambda _checked=False, page=name: self._navigate(page)
                 )
+        # Clicking Tools checks it even when the menu closes without a choice.
+        self.tools_menu.aboutToHide.connect(self._check_current_tab)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
+        root.setFocus()  # otherwise the first tab starts with a focus outline
         self.notifications = NotificationHost(
             root, top_margin=self.workspace_bar.height() + 8
         )
@@ -219,6 +224,10 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.Type.WindowStateChange:
             self.title_bar.update_state()
         super().changeEvent(event)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.brand.setVisible(self.width() >= 800)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -279,11 +288,17 @@ class MainWindow(QMainWindow):
         if self.devices_page.busy:
             text = "Device operation…"
         elif serial:
-            text = "Device connected"
+            text = "● Device connected"
         else:
             text = "Connect device"
         self.connection_button.setText(text)
         self.connection_button.setToolTip(str(serial) if serial else text)
+        connected = bool(serial) and not self.devices_page.busy
+        if self.connection_button.property("connected") != connected:
+            self.connection_button.setProperty("connected", connected)
+            style = self.connection_button.style()
+            style.unpolish(self.connection_button)
+            style.polish(self.connection_button)
         self.run_page.update_controls()
 
     def _live_run_changed(self, running: bool) -> None:
@@ -306,6 +321,11 @@ class MainWindow(QMainWindow):
         if page is None:
             return
         self.pages.setCurrentWidget(page)
+        self._check_current_tab()
+
+    def _check_current_tab(self) -> None:
+        current = self.pages.currentWidget()
+        name = next(key for key, page in self.page_by_name.items() if page is current)
         tab = name if name in ("Run", "Build Flow", "Connect") else "Tools"
         for button in self.navigation.buttons():
             if button.text() == tab:
