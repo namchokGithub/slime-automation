@@ -1,4 +1,4 @@
-"""Try PNG templates against the latest device screenshot."""
+"""Library of saved images, and tests against the latest device screenshot."""
 
 from pathlib import Path
 
@@ -35,7 +35,7 @@ class VisionPage(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Templates")
+        self.setWindowTitle("Library")
         self.worker = None
         self.screenshot = b""
         self.generation = 0

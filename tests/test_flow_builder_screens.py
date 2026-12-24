@@ -260,10 +260,10 @@ def test_real_click_and_drag_on_the_image(page):
     assert "Event" in [b.name for b in page.library.buttons(page.screen.id)]
 
 
-def test_templates_page_protects_buttons(page):
+def test_library_protects_buttons(page):
     home(page)
     library = TemplateLibrary(page.templates)
-    library.items.setCurrentRow(0)
+    library.items.setCurrentRow(1)  # the Screen comes first
     assert library.edit_button.isEnabled()
     assert not library.delete_button.isEnabled()
     assert not library.crop_button.isEnabled()

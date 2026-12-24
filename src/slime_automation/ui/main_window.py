@@ -24,14 +24,10 @@ from slime_automation.ui.pages.logs import LogsPage
 from slime_automation.ui.pages.run import RunPage
 from slime_automation.ui.pages.settings import (
     SettingsPage,
-    read_creation_defaults,
     read_preferences,
-    read_retry_default,
     read_theme,
 )
-from slime_automation.ui.pages.teach import TeachPage
 from slime_automation.ui.pages.vision import VisionPage
-from slime_automation.ui.pages.workflows import WorkflowsPage
 from slime_automation.ui.style import stylesheet
 from slime_automation.ui.widgets.notifications import NotificationHost
 from slime_automation.ui.widgets.title_bar import (
@@ -143,7 +139,7 @@ class MainWindow(QMainWindow):
         )
         self.dashboard_page.idle.connect(self._finish_close)
         self.vision_page = VisionPage()
-        self.workflows_page = WorkflowsPage()
+        self.vision_page.library.screen_requested.connect(self._open_screen)
         self.flow_builder_page = FlowBuilderPage(
             self.devices_page,
             settings_path=self.settings_page.path,
@@ -154,18 +150,6 @@ class MainWindow(QMainWindow):
             self.flow_builder_page.run_worker is not None
         )
         self.flow_builder_page.idle.connect(self._finish_close)
-        self.teach_page = TeachPage()
-        self.settings_page.changed.connect(
-            lambda _poll, _scale: self.teach_page.timeout.setValue(
-                read_creation_defaults(self.settings_page.path)[1]
-            )
-        )
-        self.settings_page.changed.connect(
-            lambda _poll, _scale: self.teach_page.retry.setValue(
-                read_retry_default(self.settings_page.path)
-            )
-        )
-        self.teach_page.navigate.connect(self._navigate)
         self.logs_page = LogsPage()
         self.dashboard_page.diagnostic_changed.connect(self.logs_page.set_diagnostic)
         self.vision_page.idle.connect(self._finish_close)
@@ -186,9 +170,7 @@ class MainWindow(QMainWindow):
             "Build Flow": self.flow_builder_page,
             "Connect": self.devices_page,
             "Dry run & retry check": self.dashboard_page,
-            "Workflows": self.workflows_page,
-            "Templates": self.vision_page,
-            "Teach Mode": self.teach_page,
+            "Library": self.vision_page,
             "Logs": self.logs_page,
             "Settings": self.settings_page,
         }
@@ -316,6 +298,11 @@ class MainWindow(QMainWindow):
             self.flow_builder_page.open_flow(path)
         if self.flow_builder_page.entry_path == path:
             self._navigate("Build Flow")
+
+    def _open_screen(self, screen_id: str) -> None:
+        if self.flow_builder_page.run_worker is None:
+            self.flow_builder_page.select_screen(screen_id)
+        self._navigate("Build Flow")
 
     def _navigate(self, name: str) -> None:
         name = {"Devices": "Connect", "Flow Builder": "Build Flow"}.get(name, name)

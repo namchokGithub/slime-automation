@@ -143,15 +143,3 @@ class WorkflowStore:
             path.unlink()
         except OSError as exc:
             raise WorkflowStoreError(f"Cannot delete workflow: {exc}") from exc
-
-    def export_file(self, source: Path, destination: Path) -> None:
-        workflow = self.read(source)
-        try:
-            with destination.open("x", encoding="utf-8") as handle:
-                handle.write(workflow.model_dump_json(indent=2) + "\n")
-        except FileExistsError as exc:
-            raise WorkflowStoreError(
-                "Destination already exists. Choose a new filename."
-            ) from exc
-        except OSError as exc:
-            raise WorkflowStoreError(f"Cannot export workflow: {exc}") from exc

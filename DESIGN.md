@@ -5,7 +5,7 @@ Slime Automation is a local Windows desktop utility. The frameless workspace use
 - **Run** opens at launch. Saved flows appear on the left. The workspace shows the selected flow, its target device, and the live run and stop controls. The activity strip shows steps, elapsed time, the outcome, and a failure image when available.
 - **Build Flow** uses resizable panes for steps, the screenshot and saved Buttons, and the selected step settings. The editor supports keyboard reordering as well as drag and drop. Step settings use Action and Target lists and show only the fields that the action needs. Branch steps and repeated steps appear under their step in the step list. The Edit Flow menu holds rename, duplicate, delete, import, export, and JSON editing.
 - **Connect** shows device discovery and selection first. Manual ADB connection settings and device screenshot tools are available in expandable sections.
-- **Tools** contains Dry run & retry check, Workflows, Templates, Teach Mode, Logs, and Settings.
+- **Tools** contains Dry run & retry check, Library, Logs, and Settings. Library lists each Screen with its Buttons, then other images, and names the flows that use the selected item.
 
 The default dark theme uses blue-gray surfaces and a light blue primary action. The light theme is available in Settings. Shared styles live in `src/slime_automation/ui/themes/`. `ui/style.py` selects Qt Fusion and an installed platform font.
 

@@ -1,6 +1,6 @@
 ﻿# Predator Battle: observation prototypes
 
-These are separate read-only observations for the manual screen collection stage. They are not a playable quest workflow: they contain `detect` steps only, never tap or swipe, and do not transition screens. Run an observation only while the corresponding screen is visible. The screenshots observed in this session are not included in the repository; create your own PNG templates in the Templates page.
+These are separate read-only observations for the manual screen collection stage. They are not a playable quest workflow: they contain `detect` steps only, never tap or swipe, and do not transition screens. Run an observation only while the corresponding screen is visible. The screenshots observed in this session are not included in the repository; create your own PNG templates in Library.
 
 | Observation | Required saved template name(s) | Candidate image to collect |
 | --- | --- | --- |

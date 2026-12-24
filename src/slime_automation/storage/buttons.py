@@ -15,6 +15,7 @@ from slime_automation.engine.flow_builder import (
     move_steps,
     search_area,
     steps_use,
+    template_refs,
 )
 from slime_automation.storage.screens import Screen, ScreenStore
 from slime_automation.storage.templates import Template, TemplateError, TemplateStore
@@ -90,13 +91,20 @@ class ButtonLibrary:
             frozenset(b.key for b in self.buttons(button.screen)),
         )
 
-    def uses(self, button: Template) -> list[WorkflowEntry]:
-        area = self.area(button)
+    def uses(self, template: Template) -> list[WorkflowEntry]:
+        """Saved flows that use a Button or any other template."""
+        area = self.area(template) if template.key else None
+
+        def used(steps: list[dict]) -> bool:
+            if area is not None:
+                return steps_use(steps, area)
+            names = {ref.casefold() for ref in template_refs(steps)}
+            return template.name.casefold() in names
+
         return [
             entry
             for entry in self.workflows.list()
-            if entry.workflow
-            and steps_use(entry.workflow.model_dump(mode="json")["steps"], area)
+            if entry.workflow and used(entry.workflow.model_dump(mode="json")["steps"])
         ]
 
     def _check(

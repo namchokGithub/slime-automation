@@ -1,6 +1,6 @@
 ﻿# Workflow engine
 
-The engine is also available through the GUI: Workflows creates and edits definitions, Teach Mode adds template-based steps, the dry run and retry tool inspects workflows, and Build Flow builds flows from screenshots. Run executes saved local flows live on the explicitly selected device. Read-only Predator observation prototypes are provided in `workflows/predator_observe/`; no playable game workflow is provided or verified. See `docs/predator-observe.md`. Do not use it for unattended game automation until real transitions and safety rules have been validated.
+The engine is also available through the GUI: Build Flow builds and manages flows from screenshots, and the dry run and retry tool inspects workflows. Run executes saved local flows live on the explicitly selected device. Read-only Predator observation prototypes are provided in `workflows/predator_observe/`; no playable game workflow is provided or verified. See `docs/predator-observe.md`. Do not use it for unattended game automation until real transitions and safety rules have been validated.
 
 `Workflow.model_validate_json()` validates JSON, and `Workflow.model_json_schema()` generates its schema; `workflow.schema.json` is the corresponding snapshot. Step IDs are unique within each workflow. Templates and workflows are referenced by IDs, which must be supplied in explicit mappings by the caller. Input actions require `expected_state` (a template ID); optional `expected_next` is checked after actual input. `tap_template` also requires a target template. A missing state, target, disconnection, timeout, recursion, or execution limit stops the run. Coordinate actions are bounds-checked by the ADB adapter.
 
@@ -27,8 +27,6 @@ For dry runs pass `dry_run=True` explicitly to `WorkflowRunner.run`. Detection a
 
 The process-wide device guard prevents two engine workers in this application process from controlling the same serial concurrently. It does not coordinate with other applications or processes. Image matching cannot infer purchases or refill actions from arbitrary coordinates. Live runs from Flow Builder are enabled by user decision (2026-12-03): the user is responsible for flows that could spend resources and should review actual screen transitions first. Additional game-specific safety mechanisms remain future work.
 
-In the Workflows page, select a local workflow and choose **Edit / arrange steps**. Add or edit a step to configure its action, templates, timing, and applicable parameters in a form; condition branches and loop bodies have their own step lists. Built-in examples are read-only and can be duplicated first. The workflow is revalidated when saved, but template and sub-workflow references are resolved only when a dry run starts. Editing definitions does not send game input.
-
 Dashboard shows image-check events for the current run and logs them to the in-memory Logs page. A missing image in a condition is a branch result and does not by itself mean the run failed. A wait timeout reports that the image was not confirmed; a dry run marks expected-next verification as skipped because no input was sent. On failure, Dashboard and Logs can preview the latest diagnostic captured after the failure; it is not necessarily the exact frame used for the failed match. A new run clears the current preview, while previously saved files remain on disk.
 
 ## Flow Builder
@@ -45,7 +43,7 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 | Repeat | `sNN_loop` (`loop`, 1–100 times) |
 | Run Flow | `sNN_flow` (`run_workflow`) |
 
-A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open the same step editor as the Workflows page, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
+A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open a step editor with a form for each engine action, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
 
 A **Repeat** step runs the steps inside it a set number of times. Edit them with the same step editor as **Then** and **Else**. It needs at least one step.
 

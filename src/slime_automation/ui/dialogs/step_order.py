@@ -25,13 +25,11 @@ class StepOrderDialog(QDialog):
         allow_empty=False,
         template_names=(),
         workflow_ids=(),
-        on_save=None,
     ):
         super().__init__(parent)
         self.allow_empty = allow_empty
         self.template_names = template_names
         self.workflow_ids = tuple(workflow_ids)
-        self.on_save = on_save
         self.setWindowTitle("Arrange workflow steps")
         self.resize(650, 500)
         layout = QVBoxLayout(self)
@@ -140,10 +138,4 @@ class StepOrderDialog(QDialog):
         if self.items.count() == 0 and not self.allow_empty:
             self.error.setText("A workflow must contain at least one step.")
             return
-        if self.on_save:
-            try:
-                self.on_save(self.steps())
-            except (ValueError, OSError) as exc:
-                self.error.setText(str(exc))
-                return
         self.accept()

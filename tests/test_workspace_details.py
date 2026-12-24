@@ -115,7 +115,7 @@ def test_run_page_counts_steps_like_the_builder(window):
 
 def test_open_flow_deleted_elsewhere_can_be_saved_again(window):
     page = save_flow(window)
-    window._navigate("Workflows")
+    window._navigate("Library")
     page.entry_path.unlink()
     window._navigate("Build Flow")
     assert "(unsaved)" in page.flow_select.currentText()

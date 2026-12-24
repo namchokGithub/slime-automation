@@ -15,11 +15,10 @@ The repository implements tools for preparing, editing, and observing workflows.
 | Application | PySide6 Widgets, frameless Fluent window, dark/light themes, InfoBar notifications, structured logging | `src/slime_automation/app.py`, `src/slime_automation/ui/main_window.py`, `src/slime_automation/ui/widgets/` |
 | Devices | ADB discovery, connection, device information, screenshots, explicit device targeting, subprocess timeouts | `src/slime_automation/adb/client.py`, `src/slime_automation/ui/pages/devices.py` |
 | Vision | PNG loading, normalized template matching, ROI, optional multiscale search, match scores and coordinates | `src/slime_automation/vision/matching.py` |
-| Templates | Import, crop, edit, save, compare, and delete local templates | `src/slime_automation/storage/templates.py`, `src/slime_automation/ui/pages/vision.py` |
-| Workflow definitions | Strict Pydantic models, JSON schema, local CRUD, import/export, step forms and ordering | `src/slime_automation/engine/models.py`, `src/slime_automation/storage/workflows.py`, `src/slime_automation/ui/pages/workflows.py` |
+| Library | List Screens, Buttons, and other images with the flows that use them; import, crop, edit, compare, and delete images | `src/slime_automation/storage/templates.py`, `src/slime_automation/ui/pages/vision.py` |
+| Workflow definitions | Strict Pydantic models, JSON schema, local CRUD, JSON import, step forms and ordering | `src/slime_automation/engine/models.py`, `src/slime_automation/storage/workflows.py`, `src/slime_automation/ui/dialogs/step_editor.py` |
 | Execution | Guarded input, conditions, bounded loops, sub-workflows, timeout, pause/resume/stop, diagnostic capture | `src/slime_automation/engine/runner.py`, `src/slime_automation/engine/adapter.py` |
 | Dashboard | Dry-run preflight, progress, detection events, controls, failure-image preview | `src/slime_automation/engine/dryrun.py`, `src/slime_automation/ui/pages/dashboard.py` |
-| Teach Mode | Build template-based detect, wait-for, and guarded tap-template steps | `src/slime_automation/engine/teach.py`, `src/slime_automation/ui/pages/teach.py` |
 | Retry observation | Classify available, exhausted, ambiguous, or unknown using one captured frame; no input | `src/slime_automation/engine/retry_observe.py`, `src/slime_automation/engine/retry_state.py` |
 | Retry comparison | Compare two retry templates across screenshots; experimental attempt count through Windows OCR | `src/slime_automation/vision/retry_comparison.py`, `src/slime_automation/vision/retry_count.py` |
 | Screens and Buttons | Saved screenshots with named areas that any flow can use; recognition of new captures, usage lookup, delete protection, and position updates | `src/slime_automation/storage/screens.py`, `src/slime_automation/storage/buttons.py` |
@@ -70,7 +69,6 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 ### Flow Builder limits
 
 - Flows saved without a recorded `resolution` run unchecked. With multiscale search on, a coordinate step in such a flow can match its screen on a changed device resolution and tap the wrong position.
-- Export JSON on the Workflows page does not include Screens, Buttons, or other images. **Edit Flow > Export** in Flow Builder does.
 - A condition checks the screen once. A slow transition can select the Else branch, unless a **Wait for Image** step comes first.
 
 ### Documentation drift

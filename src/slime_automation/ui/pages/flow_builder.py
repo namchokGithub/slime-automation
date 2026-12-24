@@ -526,7 +526,7 @@ class FlowBuilderPage(QWidget):
             spin.setLocale(QLocale.c())
             spin.setRange(0, 10000)
             spin.setSpecialValueText("—")
-            spin.setMinimumWidth(88)
+            spin.setMinimumWidth(80)
         self.device_size_button = QPushButton("Use device size")
         self.device_size_button.clicked.connect(self._fetch_device_size)
         size_label = QLabel("Device size")
@@ -539,11 +539,12 @@ class FlowBuilderPage(QWidget):
         size_row.addStretch()
         image_box.addLayout(size_row)
         draw_row = QHBoxLayout()
+        draw_row.setSpacing(4)
         self.draw_role = QComboBox()
         self.draw_role.addItem("New Button", NEW_BUTTON)
         for role, label in ROLE_LABELS.items():
             self.draw_role.addItem(f"{label} (this step)", role)
-        self.draw_role.setMinimumWidth(150)
+        self.draw_role.setMinimumWidth(110)
         draw_label = QLabel("Drag draws")
         draw_label.setObjectName("hint")
         draw_row.addWidget(draw_label)
@@ -571,6 +572,7 @@ class FlowBuilderPage(QWidget):
         ):
             button.setObjectName("zoomButton")
             button.setAccessibleName(button.toolTip() or button.text())
+            draw_row.addWidget(button)
         image_box.addLayout(draw_row)
         self.image_area = QVBoxLayout()
         self.image_placeholder = QLabel(
@@ -596,8 +598,6 @@ class FlowBuilderPage(QWidget):
         for button in (self.open_button, self.capture_button, self.button_menu_button):
             button_row.addWidget(button)
         button_row.addStretch()
-        for button in (self.zoom_out_button, self.zoom_in_button, self.zoom_fit_button, self.zoom_100_button):
-            button_row.addWidget(button)
         image_box.addLayout(button_row)
         image_box.addWidget(self.pick_label)
         splitter.addWidget(image_card)
@@ -845,14 +845,23 @@ class FlowBuilderPage(QWidget):
         self.flow_select.clear()
         self.flow_select.addItem("Select a flow…", None)
         try:
-            entries = [e for e in self.workflows.list() if e.workflow and not e.builtin]
+            local = [e for e in self.workflows.list() if not e.builtin]
         except OSError as exc:
             notify(self, f"Cannot read workflows: {exc}", "error", status=self.status)
             return
-        for entry in entries:
-            self.flow_select.addItem(
-                f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
-            )
+        for entry in local:
+            if entry.workflow:
+                self.flow_select.addItem(
+                    f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
+                )
+        for entry in local:
+            if not entry.workflow:
+                self.flow_select.addItem(f"{entry.path.name} (cannot be read)")
+                row = self.flow_select.count() - 1
+                self.flow_select.setItemData(
+                    row, entry.error, Qt.ItemDataRole.ToolTipRole
+                )
+                self.flow_select.model().item(row).setEnabled(False)
         self._refresh_flow_choice(self.flow_choice.currentData())
         if self.draft is not None and current is None:
             self._show_unsaved_in_select()

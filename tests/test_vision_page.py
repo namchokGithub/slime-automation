@@ -44,7 +44,7 @@ def test_main_window_uses_vision_page_and_receives_screenshot():
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
     next(
-        action for action in window.tools_menu.actions() if action.text() == "Templates"
+        action for action in window.tools_menu.actions() if action.text() == "Library"
     ).trigger()
     assert window.pages.currentWidget() is window.vision_page
     window.devices_page.screenshot_changed.emit(b"test")
