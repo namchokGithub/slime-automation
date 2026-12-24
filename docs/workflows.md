@@ -43,7 +43,7 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 | Wait | `sNN_delay` (`wait`) |
 | Condition | `sNN_cond` (`condition` on the drawn image, with the **Then** and **Else** steps as `then` and `otherwise`) |
 
-A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open the same step editor as the Workflows page, and either branch may be empty. Branch steps can use any engine action and any saved template.
+A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open the same step editor as the Workflows page, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
 
 ### Screens and Buttons
 
@@ -51,7 +51,7 @@ A Screen is a saved device screenshot. A Button is a named area on a Screen. Any
 
 1. Select a saved Screen, or use **Capture** or **Open…**. The app compares a new image with the saved Screens of the same resolution and selects the one it recognizes. A Screen is recognized by its marker, or by all of its Buttons if it has no marker. If the choice is wrong, select **New Screen from this image**.
 2. With **Drag draws** set to **New Button**, drag over a button and name it. The first Button also saves the Screen.
-3. Click a Button to choose it, then add the step. To use a Button for the screen check or the next screen, change **Drag draws** first. The Button can be on another Screen.
+3. Click a Button, or choose it in **Target**, then add the step. **Target** lists the Buttons on the current Screen. For a selected step it first shows the target that the step uses now. To use a Button for the screen check or the next screen, change **Drag draws** first. The Button can be on another Screen.
 
 **Edit Button > Use as this Screen's marker** sets the area that proves the game is on this Screen. New steps that tap another Button on the Screen then check for the marker.
 
@@ -64,6 +64,8 @@ If the game's appearance changes, capture the screen again and use **Edit Screen
 The other **Drag draws** options create an image for one step only.
 
 ### Step images and settings
+
+**Action** sets the type of step and shows only the settings that type needs. To change the type of an existing step, select it, choose another action, and use **Update selected step**. Choosing an area while the action is **Wait** changes the action to **Find & Tap**.
 
 **Advanced settings** holds the screen check, the next-screen check, the wait limit, and the match threshold. It is closed at first, and the text below it names every setting that differs from the default. Choosing an area for the screen check or the next screen turns on that setting.
 

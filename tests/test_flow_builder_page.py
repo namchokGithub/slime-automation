@@ -70,8 +70,7 @@ def saved_steps(page):
 
 
 def add_image_step(page, rect=(100, 100, 40, 30)):
-    page.mode_point.setChecked(False)
-    page.mode_image.setChecked(True)
+    page.set_action("tap_image")
     page.set_box("target", rect)
     page.add_step()
 
@@ -90,7 +89,7 @@ def test_add_tap_image_step_and_save(page):
 def test_tap_point_centre(page):
     page.load_image_bytes(png(1280, 720))
     page.new_flow("daily", "Daily")
-    page.mode_point.setChecked(True)
+    page.set_action("tap_point")
     page.set_box("target", (100, 100, 41, 31))
     page.add_step()
     assert page.save()
@@ -402,7 +401,7 @@ def test_edit_wait_step_and_step_name_and_preview_images(page):
 def test_condition_step_add_save_reload_and_edit(page):
     page.load_image_bytes(png(1280, 720))
     page.new_flow("cond_ui", "Cond UI")
-    page.mode_condition.setChecked(True)
+    page.set_action("condition")
     assert not page.condition_box.isHidden()
     assert not page.step_timeout.isEnabled()
     page.step_name.setText("Retry available")
@@ -412,13 +411,14 @@ def test_condition_step_add_save_reload_and_edit(page):
     page.set_box("check", (30, 30, 80, 40))
     page.add_step()
     assert "Retry available" in page.step_list.item(0).text()
-    assert "Then 1 / Else 1" in page.step_list.item(0).text()
+    lines = [line.strip() for line in page.step_list.item(0).text().splitlines()]
+    assert lines[1:] == ["Then", "Wait 1 s", "Else", "Stop"]
     assert page.save() is True
 
     path = page.entry_path
     page.open_flow(path)
     page.step_list.setCurrentRow(0)
-    assert page.mode_condition.isChecked()
+    assert page.action.currentData() == "condition"
     assert len(page.cond_then) == 1
     assert len(page.cond_else) == 1
     assert not page.step_preview_cards["check"].isHidden()

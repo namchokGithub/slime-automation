@@ -116,6 +116,7 @@ class MainWindow(QMainWindow):
             self.navigation.addButton(button)
             if name == "Tools":
                 button.setMenu(self.tools_menu)
+                button.clicked.connect(self._check_current_tab)
             else:
                 button.clicked.connect(
                     lambda _checked=False, page=name: self._navigate(page)
@@ -199,7 +200,8 @@ class MainWindow(QMainWindow):
                 action.triggered.connect(
                     lambda _checked=False, page=name: self._navigate(page)
                 )
-        # Clicking Tools checks it even when the menu closes without a choice.
+        # Clicking Tools checks it even when the menu closes without a choice. The
+        # menu can close before or after the click ends, so both are handled.
         self.tools_menu.aboutToHide.connect(self._check_current_tab)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)

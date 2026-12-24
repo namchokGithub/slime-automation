@@ -70,7 +70,7 @@ def test_unsupported_wait_for_stays_locked(change):
 def test_add_wait_for_image_from_button_and_from_box(page):  # noqa: F811
     save_screen(page, "HOME")
     page.new_flow("daily", "Daily")
-    page.mode_wait_image.setChecked(True)
+    page.set_action("wait_image")
     page.step_timeout.setValue(45)
     page._clicked(660, 400)
     page.add_step()
@@ -92,7 +92,7 @@ def test_add_wait_for_image_from_button_and_from_box(page):  # noqa: F811
     assert "Wait for HOME › Go" in page.step_list.item(0).text()
     page.open_flow(page.entry_path)
     page.step_list.setCurrentRow(0)
-    assert page.mode_wait_image.isChecked() and page.step_timeout.value() == 45
+    assert page.action.currentData() == "wait_image" and page.step_timeout.value() == 45
 
 
 @pytest.mark.parametrize("source", ["button", "box"])
@@ -105,7 +105,7 @@ def test_find_and_tap_can_become_wait_for_image(page, source):  # noqa: F811
         page.set_box("target", GO)
     page.add_step()
     page.step_list.setCurrentRow(0)
-    page.mode_wait_image.setChecked(True)
+    page.set_action("wait_image")
     page.update_step()
     assert page.save(), page.status.text()
     (step,) = steps(page)

@@ -106,7 +106,7 @@ def test_marker_becomes_the_screen_check(page):
     page._clicked(120, 115)
     page.add_step()
     page._clicked(120, 115)
-    page.mode_point.setChecked(True)
+    page.set_action("tap_point")
     page.add_step()
     assert page.save()
     daily, shop = page.library.buttons(page.screen.id)
@@ -141,7 +141,7 @@ def test_next_screen_can_come_from_another_screen(page):
 def test_condition_uses_a_button(page):
     home(page)
     page.new_flow("daily", "Daily")
-    page.mode_condition.setChecked(True)
+    page.set_action("condition")
     page._clicked(120, 115)
     page.add_step()
     assert page.save()
@@ -158,7 +158,7 @@ def test_settings_update_keeps_the_button(page):
     page.update_step()
     before = page.draft.items[0]
     assert before.timeout == 12 and before.roi and before.refs
-    page.mode_point.setChecked(True)
+    page.set_action("tap_point")
     page.update_step()
     assert page.draft.items[0].point == (120, 115)
 
@@ -181,7 +181,7 @@ def test_moving_a_button_updates_the_open_flow_and_saved_flows(page):
     home(page)
     for name in ("first", "second"):
         page.new_flow(name, name)
-        page.mode_point.setChecked(True)
+        page.set_action("tap_point")
         page._clicked(120, 115)
         page.add_step()
         assert page.save()

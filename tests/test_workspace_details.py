@@ -73,6 +73,9 @@ def test_closing_the_tools_menu_keeps_the_current_tab(window):
     QTest.mouseClick(tools, Qt.MouseButton.LeftButton)
     QTest.qWait(100)
     assert checked_tabs(window) == ["Run"]
+    tools.setChecked(True)  # the menu closed before the click ended
+    tools.clicked.emit()
+    assert checked_tabs(window) == ["Run"]
     window.tools_menu.actions()[0].trigger()
     assert checked_tabs(window) == ["Tools"]
 
@@ -139,7 +142,7 @@ def test_builder_text_fits_at_the_default_size(window):
     assert page.inspector.horizontalScrollBar().maximum() == 0
     assert page.step_list.horizontalScrollBar().maximum() == 0
     assert page.step_list.item(0).toolTip() == page.step_list.item(0).text()
-    page.mode_condition.setChecked(True)
+    page.set_action("condition")
     page.advanced_button.setChecked(True)
     QApplication.processEvents()
     assert not page.add_button.visibleRegion().isEmpty()

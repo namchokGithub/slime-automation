@@ -183,7 +183,7 @@ def test_confirmation_asked_once_per_session(setup):
 def test_test_step_runs_only_that_step(setup):
     app, page, adapter, _ = setup
     add_steps(page, 2)
-    page.mode_point.setChecked(True)
+    page.set_action("tap_point")
     page.set_box("target", (200, 200, 10, 10))
     page.add_step()
     page.test_step(2)

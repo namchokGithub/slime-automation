@@ -72,6 +72,33 @@ def template_name(flow_id: str, number: int, role: Role) -> str:
     return f"{flow_id}__s{number:02d}_{role}"
 
 
+def describe_step(step: dict, labels: dict[str, str]) -> str:
+    """One line for an engine step; `labels` maps template references to names."""
+    action = step.get("action")
+    image = labels.get(step.get("template"), step.get("template"))
+    if action == "tap_template":
+        detail = f"Tap {image}"
+    elif action == "tap":
+        detail = f"Tap at {step.get('x')}, {step.get('y')}"
+    elif action == "wait":
+        detail = f"Wait {step.get('seconds', 0):g} s"
+    elif action == "wait_for":
+        detail = f"Wait for {image}"
+    elif action == "detect":
+        detail = f"Find {image}"
+    elif action == "condition":
+        then, otherwise = step.get("then") or [], step.get("otherwise") or []
+        detail = f"If {image} · Then {len(then)} / Else {len(otherwise)}"
+    elif action == "loop":
+        count = len(step.get("steps") or [])
+        detail = f"Repeat {step.get('count')} × {count} step(s)"
+    elif action == "run_workflow":
+        detail = f"Run {step.get('workflow')}"
+    else:
+        detail = str(action).replace("_", " ").capitalize()
+    return f"{step['name']} ({detail})" if step.get("name") else detail
+
+
 def box_center(x: int, y: int, w: int, h: int) -> tuple[int, int]:
     return x + w // 2, y + h // 2
 
