@@ -57,7 +57,7 @@ def prepare_dry_run(
     visit(root, set())
     resolved = {}
     for name in sorted(names):
-        matches = [t for t in records if t.name.casefold() == name.casefold()]
+        matches = [t for t in records if t.ref.casefold() == name.casefold()]
         if not matches:
             raise DryRunError(f"Missing template: {name}")
         if len(matches) != 1:

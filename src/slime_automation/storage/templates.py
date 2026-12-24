@@ -2,11 +2,15 @@
 
 import json
 import math
+import re
 import uuid
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from slime_automation.vision.matching import MatchError, decode_png
+
+_KEY = re.compile(r"btn_[0-9a-f]{12}")
 
 
 class TemplateError(ValueError):
@@ -20,6 +24,24 @@ class Template:
     category: str
     threshold: float
     path: Path
+    key: str | None = None
+    screen: str | None = None
+    rect: tuple[int, int, int, int] | None = None
+
+    @property
+    def ref(self) -> str:
+        """How workflows refer to it. A Button's key stays the same when renamed."""
+        return self.key or self.name
+
+    @property
+    def label(self) -> str:
+        return f"{self.category} › {self.name}" if self.key else self.name
+
+
+def describe_refs(text: str, records: Iterable[Template]) -> str:
+    """Replace Button keys in a message with their readable labels."""
+    labels = {t.key: t.label for t in records if t.key}
+    return _KEY.sub(lambda match: labels.get(match.group(), match.group()), text)
 
 
 class TemplateStore:
@@ -52,6 +74,20 @@ class TemplateStore:
             raise TemplateError("Enter a name and a threshold between 0 and 1.")
         return name, category, threshold
 
+    @staticmethod
+    def _button_fields(template: Template, raw: dict) -> Template:
+        if "key" not in raw:
+            return template
+        key, screen, rect = raw["key"], raw["screen"], tuple(raw["rect"])
+        if (
+            not _KEY.fullmatch(key)
+            or not isinstance(screen, str)
+            or len(rect) != 4
+            or any(type(value) is not int or value < 0 for value in rect)
+        ):
+            raise TemplateError("Button data is invalid.")
+        return replace(template, key=key, screen=screen, rect=rect)
+
     def _read(self, identifier: str) -> Template:
         metadata, image = self._paths(identifier)
         try:
@@ -61,7 +97,9 @@ class TemplateStore:
             )
             if not image.is_file():
                 raise TemplateError("Template image is missing.")
-            return Template(identifier, name, category, threshold, image)
+            return self._button_fields(
+                Template(identifier, name, category, threshold, image), raw
+            )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise TemplateError("Could not read template metadata.") from exc
 
@@ -74,29 +112,42 @@ class TemplateStore:
                 continue
         return sorted(result, key=lambda t: (t.category.casefold(), t.name.casefold()))
 
-    def _write(
-        self, identifier: str, name: str, category: str, threshold: float
-    ) -> Template:
-        name, category, threshold = self._validate(name, category, threshold)
-        metadata, image = self._paths(identifier)
+    def _write(self, template: Template) -> Template:
+        name, category, threshold = self._validate(
+            template.name, template.category, template.threshold
+        )
+        template = replace(template, name=name, category=category)
+        identifier = template.id
+        metadata, _ = self._paths(identifier)
+        data = {"name": name, "category": category, "threshold": threshold}
+        if template.key:
+            data |= {
+                "key": template.key,
+                "screen": template.screen,
+                "rect": list(template.rect),
+            }
         temporary = self.directory / f".{identifier}.{uuid.uuid4().hex}.tmp"
         try:
             temporary.write_text(
-                json.dumps(
-                    {"name": name, "category": category, "threshold": threshold},
-                    ensure_ascii=False,
-                    indent=2,
-                ),
+                json.dumps(data, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
             temporary.replace(metadata)
         finally:
             temporary.unlink(missing_ok=True)
-        return Template(identifier, name, category, threshold, image)
+        return template
 
     def create(
-        self, image: bytes, name: str, category: str, threshold: float
+        self,
+        image: bytes,
+        name: str,
+        category: str,
+        threshold: float,
+        *,
+        screen: str | None = None,
+        rect: tuple[int, int, int, int] | None = None,
     ) -> Template:
+        """Save a template, or a Button when `screen` and `rect` are given."""
         self._validate(name, category, threshold)
         try:
             decode_png(image)
@@ -107,18 +158,37 @@ class TemplateStore:
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             image_path.write_bytes(image)
-            return self._write(identifier, name, category, threshold)
+            template = Template(identifier, name, category, threshold, image_path)
+            if screen is not None and rect is not None:
+                template = replace(
+                    template, key=f"btn_{identifier[:12]}", screen=screen, rect=rect
+                )
+            return self._write(template)
         except OSError as exc:
             image_path.unlink(missing_ok=True)
             metadata.unlink(missing_ok=True)
             raise TemplateError(f"Could not save template: {exc}") from exc
 
     def update(
-        self, identifier: str, name: str, category: str, threshold: float
+        self,
+        identifier: str,
+        name: str,
+        category: str,
+        threshold: float,
+        *,
+        rect: tuple[int, int, int, int] | None = None,
     ) -> Template:
-        self._read(identifier)
+        current = self._read(identifier)
         try:
-            return self._write(identifier, name, category, threshold)
+            return self._write(
+                replace(
+                    current,
+                    name=name,
+                    category=category,
+                    threshold=threshold,
+                    rect=rect or current.rect,
+                )
+            )
         except OSError as exc:
             raise TemplateError(f"Could not update template: {exc}") from exc
 

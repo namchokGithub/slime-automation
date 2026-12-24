@@ -12,6 +12,7 @@ from slime_automation.engine.flow_builder import (
     is_builder_template,
     locked_templates,
     required_templates,
+    shared_templates,
     step_templates,
     to_workflow_data,
 )
@@ -73,13 +74,15 @@ def save_flow(
     except OSError as exc:
         raise FlowSaveError(f"Cannot read templates: {exc}") from exc
     own = {
-        t.name: t
+        t.ref: t
         for t in records
-        if t.category == draft.flow_id and is_builder_template(draft.flow_id, t.name)
+        if not t.key
+        and t.category == draft.flow_id
+        and is_builder_template(draft.flow_id, t.name)
     }
     for name in sorted(required):
         folded = name.casefold()
-        if any(t.name.casefold() == folded and t.name not in own for t in records):
+        if any(t.ref.casefold() == folded and t.ref not in own for t in records):
             raise FlowSaveError(f"Template name {name} is used outside this flow.")
         if name not in images and name not in own:
             raise FlowSaveError(f"Missing image for {name}.")
@@ -108,7 +111,7 @@ def save_flow(
             templates.update(own[name].id, name, draft.flow_id, thresholds[name])
         except (TemplateError, OSError) as exc:
             problems.append(f"{name}: {exc}")
-    keep = required | locked_templates(draft)
+    keep = required | shared_templates(draft) | locked_templates(draft)
     for name, record in own.items():
         if name not in keep:
             try:

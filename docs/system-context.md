@@ -22,6 +22,7 @@ The repository implements tools for preparing, editing, and observing workflows.
 | Teach Mode | Build template-based detect, wait-for, and guarded tap-template steps | `src/slime_automation/engine/teach.py`, `src/slime_automation/ui/pages/teach.py` |
 | Retry observation | Classify available, exhausted, ambiguous, or unknown using one captured frame; no input | `src/slime_automation/engine/retry_observe.py`, `src/slime_automation/engine/retry_state.py` |
 | Retry comparison | Compare two retry templates across screenshots; experimental attempt count through Windows OCR | `src/slime_automation/vision/retry_comparison.py`, `src/slime_automation/vision/retry_count.py` |
+| Screens and Buttons | Saved screenshots with named areas that any flow can use; usage lookup, delete protection, and position updates | `src/slime_automation/storage/screens.py`, `src/slime_automation/storage/buttons.py` |
 | Flow Builder | Screenshot normalization, box-to-step conversion, waits, if/else conditions, reordering, flow save, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/ui/pages/flow_builder.py` |
 | Predator observations | Nine detection-only screen observations with a CLI entry point | `src/slime_automation/engine/observe.py`, `workflows/predator_observe/` |
 
@@ -69,6 +70,7 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 ### Flow Builder limits
 
 - Flows saved without a recorded `resolution` run unchecked. With multiscale search on, a coordinate step in such a flow can match its screen on a changed device resolution and tap the wrong position.
+- Exporting a workflow does not include its Screens, Buttons, or other images.
 - A condition checks the screen once. A slow transition can select the Else branch.
 - **Test selected step** does not load sub-workflows. A condition whose branch contains `run_workflow` fails in a test, but **Run flow** can run it.
 

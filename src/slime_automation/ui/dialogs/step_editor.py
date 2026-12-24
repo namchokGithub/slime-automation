@@ -1,5 +1,6 @@
 """Validated form for editing a workflow step and nested branches."""
 
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 
@@ -59,7 +60,12 @@ class StepEditor(QDialog):
         super().__init__(parent)
         self.original = deepcopy(step) if step else None
         self._dirty_numbers = set()
-        self.template_names = tuple(template_names)
+        # Saved reference -> text to show; plain names stand for themselves.
+        self.template_names = (
+            dict(template_names)
+            if isinstance(template_names, Mapping)
+            else {name: name for name in template_names}
+        )
         self.workflow_ids = tuple(workflow_ids)
         source = deepcopy(step or {"id": "", "action": "detect"})
         self.branches = {
@@ -91,10 +97,12 @@ class StepEditor(QDialog):
         self.form.addRow("Step ID", self.id)
         self.form.addRow("Name (optional)", self.name)
         self.form.addRow("Action", self.action)
-        self.template = self._choice(self.template_names, source.get("template", ""))
-        self.state = self._choice(self.template_names, source.get("expected_state", ""))
-        self.next_state = self._choice(
-            self.template_names, source.get("expected_next") or ""
+        self.template, self.state, self.next_state = (
+            self._choice(
+                self.template_names.values(),
+                self.template_names.get(source.get(key), source.get(key) or ""),
+            )
+            for key in ("template", "expected_state", "expected_next")
         )
         self.workflow = self._choice(self.workflow_ids, source.get("workflow", ""))
         self._row("template", "Template", self.template)
@@ -197,6 +205,12 @@ class StepEditor(QDialog):
                 "Some values exceed displayed precision. Unchanged values are preserved; edit a field to replace its value."
             )
         self._update_visibility()
+
+    def _reference(self, combo) -> str:
+        text = combo.currentText().strip()
+        return next(
+            (ref for ref, label in self.template_names.items() if label == text), text
+        )
 
     @staticmethod
     def _choice(names, value):
@@ -308,7 +322,7 @@ class StepEditor(QDialog):
         }
         if action in ("detect", "wait_for", "condition", "tap_template"):
             data.update(
-                template=self.template.currentText().strip(),
+                template=self._reference(self.template),
                 threshold=self._number("threshold", self.threshold),
             )
             values = [field.text().strip() for field in self.roi]
@@ -321,9 +335,9 @@ class StepEditor(QDialog):
                     )
                 data["roi"] = [int(value) for value in values]
         if action in ("tap", "tap_template", "swipe"):
-            data["expected_state"] = self.state.currentText().strip()
-            if self.next_state.currentText().strip():
-                data["expected_next"] = self.next_state.currentText().strip()
+            data["expected_state"] = self._reference(self.state)
+            if next_state := self._reference(self.next_state):
+                data["expected_next"] = next_state
             data["timeout"] = self._number("timeout", self.timeout)
         if action == "wait_for":
             data.update(

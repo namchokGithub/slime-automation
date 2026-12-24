@@ -123,6 +123,9 @@ class TemplateLibrary(QWidget):
             self.delete_button,
         ):
             button.setEnabled(item is not None)
+        if item and item.key:
+            self.crop_button.setEnabled(False)
+            self.delete_button.setEnabled(False)
         self.preview.clear()
         if not item:
             self.details.setText("No saved template selected.")
@@ -130,6 +133,7 @@ class TemplateLibrary(QWidget):
             return
         self.details.setText(
             f"{item.name} · {item.category or 'Uncategorized'} · threshold {item.threshold:.2f}"
+            + (" · Redraw or delete this Button in Flow Builder." if item.key else "")
         )
         pixmap = QPixmap(str(item.path))
         self.preview.setPixmap(

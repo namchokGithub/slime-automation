@@ -371,7 +371,7 @@ class WorkflowsPage(QWidget):
             return
         data = workflow.model_dump(mode="json")
         try:
-            template_names = [item.name for item in self.templates.list()]
+            template_names = {t.ref: t.label for t in self.templates.list()}
             workflow_ids = [
                 item.workflow.id for item in self.store.list() if item.workflow
             ]

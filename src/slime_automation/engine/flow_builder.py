@@ -22,9 +22,14 @@ FLOW_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 SCREEN_THRESHOLD = 0.8
 MAX_NUMBER = 99
 
+Rect = tuple[int, int, int, int]
+Size = tuple[int, int]
+MIN_SEARCH_MARGIN = 40
+
 Role = Literal["target", "check", "next"]
 StepKind = Literal["tap_image", "tap_point", "wait", "condition"]
 
+_TEMPLATE_KEYS = ("template", "expected_state", "expected_next")
 _GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond)$")
 
 
@@ -41,6 +46,9 @@ class VisualStep:
     label: str = ""
     then_steps: list[dict] = field(default_factory=list)
     else_steps: list[dict] = field(default_factory=list)
+    # Saved templates used instead of images that belong to this step.
+    refs: dict[Role, str] = field(default_factory=dict)
+    roi: Rect | None = None
 
 
 @dataclass
@@ -57,6 +65,7 @@ class FlowDraft:
     timeout: float = 600.0
     items: list[VisualStep | LockedStep] = field(default_factory=list)
     resolution: tuple[int, int] | None = None
+    max_steps: int = 1000
 
 
 def template_name(flow_id: str, number: int, role: Role) -> str:
@@ -89,15 +98,111 @@ def step_templates(flow_id: str, step: VisualStep) -> dict[Role, str]:
         names["check"] = template_name(flow_id, step.number, "check")
     if step.kind in ("tap_image", "tap_point") and step.has_next:
         names["next"] = template_name(flow_id, step.number, "next")
-    return names
+    return {role: step.refs.get(role, name) for role, name in names.items()}
 
 
 def required_templates(draft: FlowDraft) -> set[str]:
+    """Images that belong to this flow."""
     return {
         name
         for step in _visual(draft)
-        for name in step_templates(draft.flow_id, step).values()
+        for role, name in step_templates(draft.flow_id, step).items()
+        if role not in step.refs
     }
+
+
+def shared_templates(draft: FlowDraft) -> set[str]:
+    """Saved templates, such as Buttons, that this flow uses but does not own."""
+    return {
+        name
+        for step in _visual(draft)
+        for role, name in step_templates(draft.flow_id, step).items()
+        if role in step.refs
+    }
+
+
+def search_area(rect: Rect, size: Size) -> Rect:
+    """The Button area plus a margin, kept inside the screen."""
+    x, y, width, height = rect
+    margin_x = max(MIN_SEARCH_MARGIN, width // 2)
+    margin_y = max(MIN_SEARCH_MARGIN, height // 2)
+    left, top = max(0, x - margin_x), max(0, y - margin_y)
+    right = min(size[0], x + width + margin_x)
+    bottom = min(size[1], y + height + margin_y)
+    return left, top, right - left, bottom - top
+
+
+@dataclass(frozen=True)
+class ButtonArea:
+    """A Button's key and position, and the keys of all Buttons on its Screen."""
+
+    key: str
+    rect: Rect
+    screen_keys: frozenset[str]
+
+    def taps(self, point: tuple | None, state: str | None) -> bool:
+        """Whether a coordinate tap was made from this Button."""
+        return point == box_center(*self.rect) and state in self.screen_keys
+
+
+_BRANCHES = ("steps", "then", "otherwise")
+
+
+def steps_use(steps: list[dict], button: ButtonArea) -> bool:
+    return any(
+        button.key in (step.get(k) for k in _TEMPLATE_KEYS)
+        or button.taps((step.get("x"), step.get("y")), step.get("expected_state"))
+        or any(steps_use(step.get(branch) or [], button) for branch in _BRANCHES)
+        for step in steps
+    )
+
+
+def move_steps(
+    steps: list[dict], button: ButtonArea, rect: Rect, size: Size
+) -> list[dict]:
+    """Copy workflow steps with this Button's position changed to `rect`."""
+    result = []
+    for step in steps:
+        step = dict(step)
+        if step.get("template") == button.key and step.get("roi"):
+            step["roi"] = list(search_area(rect, size))
+        if button.taps((step.get("x"), step.get("y")), step.get("expected_state")):
+            step["x"], step["y"] = box_center(*rect)
+        for branch in _BRANCHES:
+            if step.get(branch):
+                step[branch] = move_steps(step[branch], button, rect, size)
+        result.append(step)
+    return result
+
+
+def draft_uses(draft: FlowDraft, button: ButtonArea) -> bool:
+    for item in draft.items:
+        if isinstance(item, LockedStep):
+            if steps_use([item.data], button):
+                return True
+            continue
+        names = step_templates(draft.flow_id, item)
+        if (
+            button.key in names.values()
+            or button.taps(item.point, names.get("check"))
+            or steps_use([*item.then_steps, *item.else_steps], button)
+        ):
+            return True
+    return False
+
+
+def move_in_draft(draft: FlowDraft, button: ButtonArea, rect: Rect, size: Size) -> None:
+    for item in draft.items:
+        if isinstance(item, LockedStep):
+            (item.data,) = move_steps([item.data], button, rect, size)
+            continue
+        names = step_templates(draft.flow_id, item)
+        if item.roi and names.get("target", names.get("check")) == button.key:
+            item.roi = search_area(rect, size)
+        if button.taps(item.point, names.get("check")):
+            item.point = box_center(*rect)
+        item.then_steps = move_steps(item.then_steps, button, rect, size)
+        item.else_steps = move_steps(item.else_steps, button, rect, size)
 
 
 def step_data(flow_id: str, step: VisualStep) -> list[dict]:
@@ -121,11 +226,13 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
         cond: dict = {
             "id": f"{prefix}_cond",
             "action": "condition",
-            "template": template_name(flow_id, step.number, "check"),
+            "template": step_templates(flow_id, step)["check"],
             "threshold": float(step.threshold),
             "then": list(step.then_steps),
             "otherwise": list(step.else_steps),
         }
+        if step.roi:
+            cond["roi"] = list(step.roi)
         if label:
             cond["name"] = label
         return [cond]
@@ -150,6 +257,9 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
             "expected_state": names.get("check", target),
             "timeout": timeout,
         }
+        if step.roi:
+            wait["roi"] = list(step.roi)
+            tap["roi"] = list(step.roi)
     elif step.kind == "tap_point":
         if step.point is None:
             raise ValueError("A coordinate step needs a tap point.")
@@ -191,6 +301,7 @@ def to_workflow_data(draft: FlowDraft) -> dict:
         "id": draft.flow_id,
         "name": draft.name,
         "timeout": float(draft.timeout),
+        "max_steps": draft.max_steps,
         "steps": steps,
     }
     if draft.resolution is not None:
@@ -202,43 +313,55 @@ def to_workflow_data(draft: FlowDraft) -> dict:
     return data
 
 
-def _plain(step) -> bool:
-    return getattr(step, "roi", None) is None
+def _roi(step) -> Rect | None:
+    roi = getattr(step, "roi", None)
+    return tuple(roi) if roi is not None else None
+
+
+def _refs(flow_id: str, number: int, **names: str | None) -> dict[Role, str]:
+    """Names that differ from the ones Flow Builder generates for this step."""
+    return {
+        role: name
+        for role, name in names.items()
+        if name is not None and name != template_name(flow_id, number, role)
+    }
 
 
 def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
-    names = {
-        role: template_name(flow_id, number, role)
-        for role in ("target", "check", "next")
-    }
     if not (
         isinstance(wait, WaitFor)
-        and _plain(wait)
-        and _plain(tap)
+        and _roi(wait) == _roi(tap)
         and wait.name in ("", tap.name)
         and wait.retry_limit == 0
         and wait.timeout == tap.timeout
-        and tap.expected_next in (None, names["next"])
     ):
         return None
     has_next = tap.expected_next is not None
     if isinstance(tap, TapTemplate):
         if (
-            wait.template == tap.template == names["target"]
-            and wait.threshold == tap.threshold
-            and tap.expected_state in (names["target"], names["check"])
+            wait.template == tap.template
+            and wait.threshold == tap.threshold >= SCREEN_THRESHOLD
         ):
+            has_check = tap.expected_state != tap.template
             return VisualStep(
                 number=number,
                 kind="tap_image",
                 timeout=tap.timeout,
                 threshold=tap.threshold,
-                has_check=tap.expected_state == names["check"],
+                has_check=has_check,
                 has_next=has_next,
                 label=tap.name,
+                refs=_refs(
+                    flow_id,
+                    number,
+                    target=tap.template,
+                    check=tap.expected_state if has_check else None,
+                    next=tap.expected_next,
+                ),
+                roi=_roi(tap),
             )
     elif isinstance(tap, Tap) and (
-        wait.template == tap.expected_state == names["check"]
+        wait.template == tap.expected_state
         and wait.threshold == SCREEN_THRESHOLD
     ):
         return VisualStep(
@@ -248,6 +371,9 @@ def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
             point=(tap.x, tap.y),
             has_next=has_next,
             label=tap.name,
+            refs=_refs(
+                flow_id, number, check=tap.expected_state, next=tap.expected_next
+            ),
         )
     return None
 
@@ -272,8 +398,6 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
             match
             and match.group(2) == "cond"
             and isinstance(step, Condition)
-            and _plain(step)
-            and step.template == template_name(workflow.id, int(match.group(1)), "check")
             and SCREEN_THRESHOLD <= step.threshold <= 1
         ):
             parsed = VisualStep(
@@ -283,6 +407,8 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
                 label=step.name,
                 then_steps=[s.model_dump(mode="json") for s in step.then],
                 else_steps=[s.model_dump(mode="json") for s in step.otherwise],
+                refs=_refs(workflow.id, int(match.group(1)), check=step.template),
+                roi=_roi(step),
             )
         elif match and match.group(2) == "wait" and index + 1 < len(steps):
             number = int(match.group(1))
@@ -302,11 +428,8 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
         timeout=workflow.timeout,
         items=items,
         resolution=tuple(workflow.resolution) if workflow.resolution else None,
+        max_steps=workflow.max_steps,
     )
-
-
-Rect = tuple[int, int, int, int]
-Size = tuple[int, int]
 
 
 def normalization_mode(
@@ -355,7 +478,7 @@ def locked_templates(draft: FlowDraft) -> set[str]:
     names: set[str] = set()
 
     def walk(step: dict) -> None:
-        for key in ("template", "expected_state", "expected_next"):
+        for key in _TEMPLATE_KEYS:
             if isinstance(step.get(key), str):
                 names.add(step[key])
         for key in ("steps", "then", "otherwise"):

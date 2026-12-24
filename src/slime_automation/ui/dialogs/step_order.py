@@ -29,7 +29,7 @@ class StepOrderDialog(QDialog):
     ):
         super().__init__(parent)
         self.allow_empty = allow_empty
-        self.template_names = tuple(template_names)
+        self.template_names = template_names
         self.workflow_ids = tuple(workflow_ids)
         self.on_save = on_save
         self.setWindowTitle("Arrange workflow steps")

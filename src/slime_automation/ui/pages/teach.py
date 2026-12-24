@@ -155,9 +155,8 @@ class TeachPage(QWidget):
                     f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
                 )
             for template in records:
-                self.template.addItem(template.name, template.name)
-                self.state.addItem(template.name, template.name)
-                self.next_state.addItem(template.name, template.name)
+                for combo in (self.template, self.state, self.next_state):
+                    combo.addItem(template.label, template.ref)
             self.records = records
             for combo, value in (
                 (self.workflow, selected),
@@ -189,7 +188,7 @@ class TeachPage(QWidget):
             )
             return
         matches = [
-            item for item in self.records if item.name.casefold() == name.casefold()
+            item for item in self.records if item.ref.casefold() == name.casefold()
         ]
         if len(matches) != 1:
             notify(

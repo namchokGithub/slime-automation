@@ -1,6 +1,6 @@
 # Reusable screens design (phase 2)
 
-Date: 2026-12-24. Status: draft for approval.
+Date: 2026-12-24. Status: approved and implemented.
 
 ## Intent
 
@@ -84,15 +84,18 @@ Today Flow Builder locks any step whose template name it did not generate, or th
 ## Editing and deleting
 
 - Before saving a Button edit, the app lists the flows that use it.
-- `roi`, `x`, and `y` are copied into workflow JSON, so moving a Button also rewrites those values in each listed flow. The app saves the Button first, then updates the flows through `WorkflowStore.update`. It names any flow that could not be updated. Saving again retries the remaining flows.
+- `roi`, `x`, and `y` are copied into workflow JSON, so moving a Button also rewrites those values in each listed flow. The app updates the flows first through `WorkflowStore.update`, then saves the Button. If a flow fails, the app names it and keeps the Button's old position, so redrawing the area finds and retries the remaining flows. A coordinate step is linked to its Button by the old centre point, which is why the Button is saved last.
+- Two Buttons on one Screen cannot have the same name or the same centre point.
+- A new capture can replace the image of a saved Screen with the same resolution. Buttons keep their images until the user redraws them.
 - A Button or Screen cannot be deleted while a flow uses it, including inside conditions and loops.
 - Saving a flow never deletes a Button. The existing cleanup covers only `<flow_id>__sNN_<role>` images.
 
 ## Code placement
 
 - `storage/screens.py`: Screen records and images, with the same atomic writes as `TemplateStore`.
+- `storage/buttons.py`: Button creation, usage lookup, moves, and delete protection across the three stores.
 - `storage/templates.py`: the three optional fields.
-- `engine/flow_builder.py`: steps with template references, search-area calculation, and usage lookup. No Qt.
+- `engine/flow_builder.py`: steps with template references, search-area calculation, and Button lookup inside steps. No Qt.
 - `engine/dryrun.py`: resolve templates by key, then by name.
 - `ui/pages/flow_builder.py`: Screen selector and Button outlines.
 

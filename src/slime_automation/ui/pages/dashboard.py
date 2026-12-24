@@ -28,7 +28,7 @@ from slime_automation.engine.runner import (
     WorkflowRunner,
     WorkflowStopped,
 )
-from slime_automation.storage.templates import TemplateStore
+from slime_automation.storage.templates import Template, TemplateStore, describe_refs
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
 from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
 from slime_automation.ui.widgets.notifications import notify
@@ -127,6 +127,7 @@ class DashboardPage(QWidget):
         self.workflows = workflows or WorkflowStore(
             Path.cwd() / ".slime-automation" / "workflows", Path.cwd() / "workflows"
         )
+        self.records: list[Template] = []
         self.templates = templates or TemplateStore(
             Path.cwd() / ".slime-automation" / "templates"
         )
@@ -331,7 +332,8 @@ class DashboardPage(QWidget):
                     if entry.workflow.id in flows:
                         raise DryRunError(f"Duplicate workflow ID: {entry.workflow.id}")
                     flows[entry.workflow.id] = entry.workflow
-            paths, children = prepare_dry_run(root, flows, self.templates.list())
+            self.records = self.templates.list()
+            paths, children = prepare_dry_run(root, flows, self.records)
             poll_interval, multi_scale = self.preferences()
             adapter = (
                 self.adapter_factory(self.devices.adb_path.text(), paths)
@@ -375,6 +377,7 @@ class DashboardPage(QWidget):
             "skipped": "Skipped (no input sent)",
         }
         detail = f"#{event.count} {event.step_id} · {event.role} · {event.template}: {labels[event.status]}"
+        detail = describe_refs(detail, self.records)
         if event.status != "skipped":
             detail += f" · threshold {event.threshold:.2f}"
         if event.center is not None:
@@ -390,6 +393,7 @@ class DashboardPage(QWidget):
         self.diagnostic_changed.emit(None)
 
     def _outcome(self, state, message):
+        message = describe_refs(message, self.records)
         if state == "failed":
             notify(self, message, "error", status=self.status)
             if (
@@ -411,7 +415,10 @@ class DashboardPage(QWidget):
     ) -> None:
         try:
             record = DiagnosticRecord.from_png(
-                data, None, step_id=step_id, reason=reason
+                data,
+                None,
+                step_id=step_id,
+                reason=describe_refs(reason, self.records),
             )
         except ValueError:
             self.diagnostic_label.setText("The diagnostic screenshot was invalid.")

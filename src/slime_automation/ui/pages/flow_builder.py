@@ -1,5 +1,6 @@
 """Build flows from screenshots: drag boxes, order steps, save, and run live."""
 
+import html
 import logging
 import re
 import time
@@ -11,9 +12,10 @@ from uuid import uuid4
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QLocale, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QBoxLayout,
     QButtonGroup,
     QCheckBox,
@@ -24,12 +26,15 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGraphicsTextItem,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QRadioButton,
@@ -51,15 +56,19 @@ from slime_automation.engine.flow_builder import (
     Role,
     VisualStep,
     box_center,
+    draft_uses,
     from_workflow,
+    move_in_draft,
     next_number,
     normalization_mode,
+    search_area,
     step_data,
     step_templates,
     validate_box,
 )
 from slime_automation.engine.models import Workflow
 from slime_automation.engine.runner import WorkflowRunner, WorkflowStopped
+from slime_automation.storage.buttons import ButtonLibrary, ButtonUpdateError
 from slime_automation.storage.flows import (
     FlowPartialSave,
     FlowSaveError,
@@ -67,7 +76,13 @@ from slime_automation.storage.flows import (
     save_flow,
     write_temp_templates,
 )
-from slime_automation.storage.templates import TemplateStore
+from slime_automation.storage.screens import Screen, ScreenError, ScreenStore
+from slime_automation.storage.templates import (
+    Template,
+    TemplateError,
+    TemplateStore,
+    describe_refs,
+)
 from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
 from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
 from slime_automation.ui.dialogs.normalize_image import NormalizeImageDialog
@@ -101,6 +116,8 @@ ROLE_LABELS: dict[str, str] = {
     "check": "Screen check",
     "next": "Next screen",
 }
+NEW_BUTTON = "new"
+ROLE_TARGET = "target"
 UNSAVED_FLOW_DATA = "__unsaved__"
 
 
@@ -183,6 +200,8 @@ class NewFlowDialog(QDialog):
 class FitCropView(CropView):
     """Crop view that fits by default and supports zoom in/out, 100%, and pan."""
 
+    clicked = Signal(int, int)
+
     def __init__(self, image: QImage) -> None:
         super().__init__(image)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
@@ -209,6 +228,17 @@ class FitCropView(CropView):
         if current > 0:
             step = target / current
             self.scale(step, step)
+
+    def mouseReleaseEvent(self, event) -> None:
+        point = event.position().toPoint()
+        moved = (point - self.origin).manhattanLength()
+        if self.dragging and moved < QApplication.startDragDistance():
+            self.dragging = False
+            self.band.hide()
+            position = self.mapToScene(point)
+            self.clicked.emit(int(position.x()), int(position.y()))
+            return
+        super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -257,6 +287,11 @@ class FlowBuilderPage(QWidget):
             data / "workflows", Path.cwd() / "workflows"
         )
         self.templates = templates or TemplateStore(data / "templates")
+        self.library = ButtonLibrary(
+            ScreenStore(self.templates.directory.parent / "screens"),
+            self.templates,
+            self.workflows,
+        )
         self.settings_path = settings_path or data / "preferences.json"
         self.temp_directory = self.templates.directory.parent / "tmp"
         self.adapter_factory = adapter_factory
@@ -265,6 +300,9 @@ class FlowBuilderPage(QWidget):
         self.confirm_live = confirm_live or self._ask_live
         self.confirm_discard: Callable[[], bool] = self._ask_discard
         self.confirm_delete: Callable[[str], bool] = self._ask_delete
+        self.confirm_change: Callable[[str], bool] = self._ask_change
+        self.ask_text: Callable[..., str | None] = self._ask_text
+        self.choose_screen: Callable[[list[Screen]], Screen | None] = self._ask_screen
         self.is_other_busy = is_other_busy or (lambda: False)
         self.draft: FlowDraft | None = None
         self.entry_path: Path | None = None
@@ -273,6 +311,12 @@ class FlowBuilderPage(QWidget):
         self.image: NDArray[np.uint8] | None = None
         self.boxes: dict[str, Rect] = {}
         self.box_items: dict[str, object] = {}
+        self.screen: Screen | None = None
+        self.screen_buttons: list[Template] = []
+        self.picks: dict[str, Template] = {}
+        self.current_button: Template | None = None
+        self.redrawing: Template | None = None
+        self._marker_picked = False
         self.cond_then: list[dict] = []
         self.cond_else: list[dict] = []
         self.dirty = False
@@ -287,6 +331,7 @@ class FlowBuilderPage(QWidget):
         self._build()
         self._build_run_bar()
         self.refresh()
+        self._refresh_screens()
         saved = read_target_resolution(self.settings_path)
         self.set_target_resolution(saved)
 
@@ -306,6 +351,14 @@ class FlowBuilderPage(QWidget):
         label.setObjectName("sectionTitle")
         return label
 
+    def _menu_button(self, text: str, *actions) -> QPushButton:
+        button = QPushButton(text)
+        menu = QMenu(button)
+        for label, slot in actions:
+            menu.addAction(label).triggered.connect(lambda _checked=False, s=slot: s())
+        button.setMenu(menu)
+        return button
+
     def _build(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -322,7 +375,8 @@ class FlowBuilderPage(QWidget):
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         intro = QLabel(
-            "Open a screenshot, drag a box around what to tap, and add it as a step. "
+            "Choose a saved Screen or capture a new one. Click a Button to use it, "
+            "or drag to create one, then add the step. "
             "Run sends real taps to the device selected on Devices."
         )
         intro.setObjectName("intro")
@@ -403,16 +457,33 @@ class FlowBuilderPage(QWidget):
         right.setChildrenCollapsible(False)
         right.setMinimumWidth(460)
         image_card, image_box = self._card()
-        sources = QHBoxLayout()
-        self.open_button = QPushButton("Open image…")
+        screens = QHBoxLayout()
+        self.screen_select = QComboBox()
+        self.screen_select.setAccessibleName("Screen")
+        self.screen_select.setMinimumContentsLength(10)
+        self.screen_select.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.screen_select.activated.connect(
+            lambda index: self.select_screen(self.screen_select.itemData(index))
+        )
+        self.screen_menu_button = self._menu_button(
+            "Edit Screen",
+            ("Rename…", self._rename_screen),
+            ("Replace a saved Screen's image with this one…", self._replace_screen_image),
+            ("Delete", self._delete_screen),
+        )
+        screens.addWidget(self._section("Screen"))
+        screens.addWidget(self.screen_select, 1)
+        self.open_button = QPushButton("Open…")
         self.open_button.clicked.connect(self._open_image)
-        self.capture_button = QPushButton("Capture from device")
+        self.capture_button = QPushButton("Capture")
+        self.capture_button.setToolTip("Capture the screen of the selected device")
         self.capture_button.clicked.connect(self._capture)
-        sources.addWidget(self._section("Screenshot"))
-        sources.addStretch()
-        sources.addWidget(self.open_button)
-        sources.addWidget(self.capture_button)
-        image_box.addLayout(sources)
+        screens.addWidget(self.open_button)
+        screens.addWidget(self.capture_button)
+        screens.addWidget(self.screen_menu_button)
+        image_box.addLayout(screens)
         size_row = QHBoxLayout()
         self.target_width = QSpinBox()
         self.target_height = QSpinBox()
@@ -434,8 +505,9 @@ class FlowBuilderPage(QWidget):
         image_box.addLayout(size_row)
         draw_row = QHBoxLayout()
         self.draw_role = QComboBox()
+        self.draw_role.addItem("New Button", NEW_BUTTON)
         for role, label in ROLE_LABELS.items():
-            self.draw_role.addItem(label, role)
+            self.draw_role.addItem(f"{label} (this step)", role)
         self.draw_role.setMinimumWidth(150)
         draw_label = QLabel("Drag draws")
         draw_label.setObjectName("hint")
@@ -471,6 +543,20 @@ class FlowBuilderPage(QWidget):
         self.image_placeholder.setMinimumSize(360, 160)
         self.image_area.addWidget(self.image_placeholder)
         image_box.addLayout(self.image_area, 1)
+        button_row = QHBoxLayout()
+        self.pick_label = QLabel("")
+        self.pick_label.setObjectName("hint")
+        self.pick_label.setWordWrap(True)
+        self.button_menu_button = self._menu_button(
+            "Edit Button",
+            ("Rename…", self._rename_button),
+            ("Redraw area", self._start_redraw),
+            ("Use as this Screen's marker", self._use_as_marker),
+            ("Delete", self._delete_button),
+        )
+        button_row.addWidget(self.pick_label, 1)
+        button_row.addWidget(self.button_menu_button)
+        image_box.addLayout(button_row)
         right.addWidget(image_card)
 
         settings_card, settings = self._card()
@@ -606,6 +692,9 @@ class FlowBuilderPage(QWidget):
             self.delete_button,
             self.wait_seconds,
             self.wait_button,
+            self.screen_select,
+            self.screen_menu_button,
+            self.button_menu_button,
             self.open_button,
             self.capture_button,
             self.target_width,
@@ -942,8 +1031,13 @@ class FlowBuilderPage(QWidget):
             status=self.status,
         )
 
-    def _show_image(self, image: NDArray[np.uint8]) -> None:
+    def _show_image(
+        self, image: NDArray[np.uint8], screen: Screen | None = None
+    ) -> None:
         self.image = image
+        self.screen = screen
+        self.current_button = None
+        self.redrawing = None
         self.boxes = {}
         self.box_items = {}
         if self.view is not None:
@@ -953,12 +1047,15 @@ class FlowBuilderPage(QWidget):
         self.view = FitCropView(to_qimage(image))
         self.view.selection_item.setVisible(False)
         self.view.selection.connect(
-            lambda rect: self.set_box(
-                self.draw_role.currentData(),
-                (rect.x(), rect.y(), rect.width(), rect.height()),
+            lambda rect: self._dragged(
+                (rect.x(), rect.y(), rect.width(), rect.height())
             )
         )
+        self.view.clicked.connect(self._clicked)
         self.image_area.addWidget(self.view, 1)
+        self.button_items: list = []
+        self._refresh_screens()
+        self._refresh_buttons()
 
     def _zoom(self, factor: float) -> None:
         if self.view is not None:
@@ -1029,12 +1126,12 @@ class FlowBuilderPage(QWidget):
     # ----- boxes and steps ------------------------------------------------------
 
     def _clear_boxes(self) -> None:
-        if self.view is not None:
-            scene = self.view.scene()
-            for item in self.box_items.values():
-                scene.removeItem(item)
         self.boxes = {}
-        self.box_items = {}
+        self.picks = {}
+        if self._marker_picked:
+            self.check_other.setChecked(False)
+            self._marker_picked = False
+        self._draw_roles()
 
     def _reset_step_editor(self) -> None:
         self._clear_boxes()
@@ -1046,16 +1143,409 @@ class FlowBuilderPage(QWidget):
 
     def set_box(self, role: str, rect: Rect) -> None:
         self.boxes[role] = tuple(int(v) for v in rect)
+        self.picks.pop(role, None)
+        self._draw_roles()
+
+    def _draw_roles(self) -> None:
+        """Outline the areas chosen for the step that is being edited."""
+        if self.view is not None:
+            scene = self.view.scene()
+            for item in self.box_items.values():
+                scene.removeItem(item)
+            self.box_items = {}
+            shown = dict(self.boxes)
+            if self.screen is not None:
+                for role, button in self.picks.items():
+                    if button.screen == self.screen.id:
+                        shown[role] = button.rect
+            for role, rect in shown.items():
+                pen = QPen(QColor(BOX_COLOURS[role]), 3)
+                pen.setCosmetic(True)
+                item = scene.addRect(QRectF(QRect(*rect)), pen)
+                item.setZValue(3)
+                self.box_items[role] = item
+        chosen = [
+            f"{ROLE_LABELS[role]}: {button.label}"
+            for role, button in self.picks.items()
+        ]
+        self.pick_label.setText(
+            " · ".join(chosen) or "Click a Button to use it in the step."
+        )
+
+    # ----- Screens and Buttons --------------------------------------------------
+
+    def _ask_text(self, title: str, label: str, default: str = "") -> str | None:
+        text, accepted = QInputDialog.getText(self, title, label, text=default)
+        return text.strip() if accepted and text.strip() else None
+
+    def _ask_change(self, text: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Update Button?",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _ask_screen(self, screens: list[Screen]) -> Screen | None:
+        name, accepted = QInputDialog.getItem(
+            self,
+            "Replace Screen image",
+            "Use this image for",
+            [screen.name for screen in screens],
+            editable=False,
+        )
+        return next((s for s in screens if accepted and s.name == name), None)
+
+    def _warn(self, message: str) -> None:
+        notify(self, message, "warning", status=self.status)
+
+    def _done(self, message: str) -> None:
+        notify(self, message, "success", status=self.status)
+
+    def _refresh_screens(self) -> None:
+        self.screen_select.clear()
+        self.screen_select.addItem(
+            "Unsaved screenshot"
+            if self.image is not None and self.screen is None
+            else "Select a saved Screen…",
+            None,
+        )
+        for screen in self.library.screens.list():
+            width, height = screen.resolution
+            self.screen_select.addItem(f"{screen.name} · {width} × {height}", screen.id)
+        if self.screen is not None:
+            self.screen_select.setCurrentIndex(
+                self.screen_select.findData(self.screen.id)
+            )
+
+    def select_screen(self, screen_id: str | None) -> None:
+        if screen_id is None:
+            self._refresh_screens()
+            return
+        try:
+            screen = self.library.screens.get(screen_id)
+            image = decode_image(screen.path.read_bytes())
+        except (ScreenError, MatchError, OSError) as exc:
+            notify(self, f"Cannot open Screen: {exc}", "error", status=self.status)
+            self._refresh_screens()
+            return
+        self.set_target_resolution(screen.resolution)
+        self._show_image(image, screen)
+
+    def _refresh_buttons(self) -> None:
+        """Reload the current Screen's Buttons and draw their outlines."""
+        self.screen_buttons = (
+            self.library.buttons(self.screen.id) if self.screen is not None else []
+        )
+        records = {t.id: t for t in self.templates.list()}
+        self.picks = {
+            role: records[button.id]
+            for role, button in self.picks.items()
+            if button.id in records
+        }
+        if self.current_button is not None:
+            self.current_button = records.get(self.current_button.id)
         if self.view is None:
             return
-        item = self.box_items.get(role)
-        if item is None:
-            item = self.view.scene().addRect(
-                QRectF(), QPen(QColor(BOX_COLOURS.get(role, "#ffffff")), 2)
+        scene = self.view.scene()
+        for item in self.button_items:
+            scene.removeItem(item)
+        self.button_items = []
+        for button in self.screen_buttons:
+            marker = button.key == self.screen.marker
+            pen = QPen(QColor("#f5c542" if marker else "#ffffff"), 1)
+            pen.setCosmetic(True)
+            pen.setStyle(Qt.PenStyle.DashLine)
+            outline = scene.addRect(
+                QRectF(QRect(*button.rect)), pen, QColor(0, 0, 0, 40)
             )
-            item.setZValue(2)
-            self.box_items[role] = item
-        item.setRect(QRectF(QRect(*self.boxes[role])))
+            outline.setZValue(1)
+            text = QGraphicsTextItem()
+            name = html.escape(f"{button.name} (marker)" if marker else button.name)
+            text.setHtml(
+                f'<span style="background-color:#202020;color:#ffffff">&nbsp;{name}'
+                "&nbsp;</span>"
+            )
+            text.setFlag(QGraphicsTextItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            text.setZValue(2)
+            x, y, _, height = button.rect
+            if y > self.image.shape[0] // 8:
+                # Keep the label off the Button: its own transform is in view pixels.
+                text.setPos(x, y)
+                text.setTransform(
+                    QTransform.fromTranslate(0, -text.boundingRect().height())
+                )
+            else:
+                text.setPos(x, y + height)
+            scene.addItem(text)
+            self.button_items += [outline, text]
+        self._draw_roles()
+
+    def _clicked(self, x: int, y: int) -> None:
+        if self.run_worker is not None:
+            return
+        hits = [
+            button
+            for button in self.screen_buttons
+            if QRect(*button.rect).contains(x, y)
+        ]
+        if not hits:
+            self.status.setText("No Button here. Drag to create one.")
+            return
+        button = min(hits, key=lambda b: b.rect[2] * b.rect[3])
+        role = self.draw_role.currentData()
+        self._pick(ROLE_TARGET if role == NEW_BUTTON else role, button)
+        users = self._users(button)
+        self.status.setText(
+            f"{button.label} · "
+            + (f"used by {', '.join(users)}" if users else "not used by any flow")
+        )
+
+    def _pick(self, role: str, button: Template) -> None:
+        self.current_button = button
+        self.boxes.pop(role, None)
+        self.picks[role] = button
+        if role == ROLE_TARGET:
+            if self._marker_picked:
+                self.picks.pop("check", None)
+                self.check_other.setChecked(False)
+                self._marker_picked = False
+            marker = next(
+                (b for b in self.screen_buttons if b.key == self.screen.marker), None
+            )
+            if (
+                marker is not None
+                and marker.key != button.key
+                and "check" not in self.picks
+                and "check" not in self.boxes
+            ):
+                self.picks["check"] = marker
+                self.check_other.setChecked(True)
+                self._marker_picked = True
+        self._draw_roles()
+
+    def _dragged(self, rect: Rect) -> None:
+        if self.run_worker is not None:
+            return
+        rect = tuple(int(value) for value in rect)
+        try:
+            if self.redrawing is not None:
+                button, self.redrawing = self.redrawing, None
+                self._move_button(button, rect)
+            elif self.draw_role.currentData() == NEW_BUTTON:
+                self._create_button(rect)
+            else:
+                self.set_box(self.draw_role.currentData(), rect)
+        except (ValueError, OSError) as exc:
+            self._warn(str(exc))
+
+    def _create_button(self, rect: Rect) -> None:
+        validate_box(rect, (self.image.shape[1], self.image.shape[0]))
+        screen_name = None
+        if self.screen is None:
+            taken = {s.name.casefold() for s in self.library.screens.list()}
+            number = 1
+            while f"screen {number}" in taken:
+                number += 1
+            screen_name = self.ask_text(
+                "Save Screen", "Name of this Screen", f"Screen {number}"
+            )
+            if screen_name is None:
+                return
+        name = self.ask_text("New Button", "Button name")
+        if name is None:
+            return
+        if screen_name is not None:
+            self.screen = self.library.screens.create(
+                encode_png(self.image), screen_name
+            )
+            self._refresh_screens()
+        button = self.library.create(
+            self.screen, name, rect, encode_png(crop(self.image, rect))
+        )
+        self._refresh_buttons()
+        self._pick(ROLE_TARGET, button)
+        self._done(f"Button '{button.label}' saved. Add it as a step or keep drawing.")
+
+    def _chosen_button(self) -> Template | None:
+        if self.current_button is None:
+            self._warn("Click a Button on the Screen first.")
+        return self.current_button
+
+    def _users(self, button: Template) -> list[str]:
+        """Names of saved flows, and the open flow, that use the Button."""
+        names = {e.workflow.id: e.workflow.name for e in self.library.uses(button)}
+        if self.draft is not None and draft_uses(self.draft, self.library.area(button)):
+            names[self.draft.flow_id] = self.draft.name
+        return list(names.values())
+
+    def _start_redraw(self) -> None:
+        button = self._chosen_button()
+        if button is None:
+            return
+        if self.screen is None or button.screen != self.screen.id:
+            self._warn("Open the Screen of this Button first.")
+            return
+        self.redrawing = button
+        self.status.setText(f"Drag the new area for '{button.label}'.")
+
+    def _move_button(self, button: Template, rect: Rect) -> None:
+        validate_box(rect, (self.image.shape[1], self.image.shape[0]))
+        users = self._users(button)
+        if not self.confirm_change(
+            f"Change the area and image of '{button.label}'?\n\n"
+            + (f"Flows that use it: {', '.join(users)}" if users else "No flow uses it.")
+        ):
+            self.status.setText("Button not changed.")
+            return
+        area = self.library.area(button)
+        in_sync = (
+            self.entry_path is not None
+            and self.entry_path.exists()
+            and self.entry_path.read_bytes() == self.expected
+        )
+        error = None
+        try:
+            updated = self.library.move(
+                button, rect, encode_png(crop(self.image, rect))
+            )
+        except ButtonUpdateError as exc:
+            updated, error = exc.updated, exc
+        saved_open_flow = self.entry_path in [entry.path for entry in updated]
+        if self.draft is not None and (error is None or saved_open_flow):
+            move_in_draft(self.draft, area, rect, self.screen.resolution)
+            if saved_open_flow and in_sync:
+                self.expected = self.entry_path.read_bytes()
+            self._refresh_step_rows()
+        self._refresh_buttons()
+        if error is not None:
+            notify(self, str(error), "error", status=self.status)
+        else:
+            self._done(f"'{button.label}' updated in {len(updated)} saved flow(s).")
+
+    def _refresh_step_rows(self) -> None:
+        """Redraw the step list without resetting the step being edited."""
+        self.step_list.blockSignals(True)
+        self._render_steps(self._selected())
+        self.step_list.blockSignals(False)
+
+    def _library_action(self, action: Callable[[], str | None]) -> None:
+        """Run a Screen or Button change, then refresh; `action` returns a message."""
+        try:
+            message = action()
+        except (ScreenError, TemplateError, OSError) as exc:
+            self._warn(str(exc))
+            return
+        if message is None:
+            return
+        self._refresh_screens()
+        self._refresh_buttons()
+        self._refresh_step_rows()
+        self._done(message)
+
+    def _rename_button(self) -> None:
+        button = self._chosen_button()
+        if button is None:
+            return
+        name = self.ask_text("Rename Button", "Button name", button.name)
+        if name is not None:
+            self._library_action(
+                lambda: f"Renamed to '{self.library.rename(button, name).label}'."
+            )
+
+    def _use_as_marker(self) -> None:
+        button = self._chosen_button()
+        if button is None:
+            return
+
+        def apply() -> str:
+            screen = self.library.screens.update(button.screen, marker=button.key)
+            if self.screen is not None and self.screen.id == screen.id:
+                self.screen = screen
+            return f"New steps on '{screen.name}' now check for '{button.name}'."
+
+        self._library_action(apply)
+
+    def _refuse_if_open_flow_uses(self, button: Template) -> None:
+        if self.draft is not None and draft_uses(self.draft, self.library.area(button)):
+            raise TemplateError(
+                f"Button '{button.name}' is used by the open flow '{self.draft.flow_id}'."
+            )
+
+    def _delete_button(self) -> None:
+        button = self._chosen_button()
+        if button is None or not self.confirm_delete(button.label):
+            return
+
+        def apply() -> str:
+            self._refuse_if_open_flow_uses(button)
+            self.library.delete(button)
+            if self.screen is not None:
+                self.screen = self.library.screens.get(self.screen.id)
+            return f"Deleted '{button.label}'."
+
+        self._library_action(apply)
+
+    def _saved_screen(self) -> Screen | None:
+        if self.screen is None:
+            self._warn("Select a saved Screen first.")
+        return self.screen
+
+    def _rename_screen(self) -> None:
+        screen = self._saved_screen()
+        if screen is None:
+            return
+        name = self.ask_text("Rename Screen", "Screen name", screen.name)
+        if name is None:
+            return
+
+        def apply() -> str:
+            self.screen = self.library.rename_screen(screen, name)
+            return f"Screen renamed to '{self.screen.name}'."
+
+        self._library_action(apply)
+
+    def _delete_screen(self) -> None:
+        screen = self._saved_screen()
+        if screen is None or not self.confirm_delete(
+            f"{screen.name} and its {len(self.screen_buttons)} Button(s)"
+        ):
+            return
+
+        def apply() -> str:
+            for button in self.screen_buttons:
+                self._refuse_if_open_flow_uses(button)
+            self.library.delete_screen(screen)
+            self.screen = None
+            return f"Deleted Screen '{screen.name}'."
+
+        self._library_action(apply)
+
+    def _replace_screen_image(self) -> None:
+        if self.image is None or self.screen is not None:
+            self._warn("Capture or open a new image first.")
+            return
+        size = (self.image.shape[1], self.image.shape[0])
+        screens = [s for s in self.library.screens.list() if s.resolution == size]
+        if not screens:
+            self._warn("No saved Screen has the same resolution as this image.")
+            return
+        screen = self.choose_screen(screens)
+        if screen is None:
+            return
+        try:
+            self.library.screens.replace_image(screen.id, encode_png(self.image))
+        except (ScreenError, OSError) as exc:
+            notify(self, str(exc), "error", status=self.status)
+            return
+        self.select_screen(screen.id)
+        self._done(
+            f"Image of '{screen.name}' replaced. Redraw any Button that has changed."
+        )
+
+    # ----- step images ----------------------------------------------------------
 
     def _crop_png(self, role: str) -> bytes:
         rect = self.boxes.get(role)
@@ -1069,9 +1559,7 @@ class FlowBuilderPage(QWidget):
             return self.pending_images[name]
         try:
             for record in self.templates.list():
-                if record.name == name and (
-                    self.draft is None or record.category == self.draft.flow_id
-                ):
+                if record.ref == name:
                     return record.path.read_bytes()
         except OSError:
             pass
@@ -1116,10 +1604,10 @@ class FlowBuilderPage(QWidget):
 
     def _edit_branch(self, branch: str) -> None:
         current = self.cond_then if branch == "then" else self.cond_else
-        template_names = set(self.pending_images.keys())
+        template_names = {name: name for name in self.pending_images}
         workflow_ids: set[str] = set()
         try:
-            template_names.update(t.name for t in self.templates.list())
+            template_names.update({t.ref: t.label for t in self.templates.list()})
             workflow_ids.update(
                 e.workflow.id for e in self.workflows.list() if e.workflow
             )
@@ -1129,7 +1617,9 @@ class FlowBuilderPage(QWidget):
             current,
             self,
             allow_empty=True,
-            template_names=sorted(template_names),
+            template_names=dict(
+                sorted(template_names.items(), key=lambda item: item[1].casefold())
+            ),
             workflow_ids=sorted(workflow_ids),
         )
         dialog.setWindowTitle("Then steps" if branch == "then" else "Else steps")
@@ -1154,6 +1644,15 @@ class FlowBuilderPage(QWidget):
                 then_steps=list(self.cond_then),
                 else_steps=list(self.cond_else),
             )
+            button = self.picks.get("target") or self.picks.get("check")
+            if button is not None:
+                step.refs["check"] = button.ref
+                step.roi = self._search_area(button)
+                return step, {}
+            if not self.boxes and existing is not None and "check" in existing.refs:
+                step.refs["check"] = existing.refs["check"]
+                step.roi = existing.roi if existing.kind == "condition" else None
+                return step, {}
             names = step_templates(self.draft.flow_id, step)
             if "check" in self.boxes:
                 if self.image is None:
@@ -1207,8 +1706,24 @@ class FlowBuilderPage(QWidget):
                 raise ValueError("Open a screenshot first.")
             return self._crop_png(role)
 
+        def shared(role: Role) -> bool:
+            """Use a picked Button, or keep the one the step already has."""
+            if role in self.picks:
+                step.refs[role] = self.picks[role].ref
+            elif role not in self.boxes and existing and role in existing.refs:
+                step.refs[role] = existing.refs[role]
+            return role in step.refs
+
         crops: dict[Role, bytes] = {}
-        if point_mode:
+        if point_mode and "target" not in self.boxes and self._point_button(existing):
+            button = self._point_button(existing)
+            step.point = box_center(*button.rect)
+            wants_check = self.check_other.isChecked()
+            if wants_check and "check" in self.boxes:
+                crops["check"] = self._crop_png("check")
+            elif not (wants_check and shared("check")):
+                step.refs["check"] = button.ref
+        elif point_mode:
             if "target" in self.boxes:
                 if self.image is None:
                     raise ValueError("Open a screenshot first.")
@@ -1222,19 +1737,51 @@ class FlowBuilderPage(QWidget):
                     raise ValueError("Open a screenshot first.")
                 target = self._crop_png("target")
                 step.point = box_center(*self.boxes["target"])
-            if self.check_other.isChecked() and "check" in self.boxes:
+            if (self.check_other.isChecked() or target is None) and shared("check"):
+                pass
+            elif self.check_other.isChecked() and "check" in self.boxes:
                 crops["check"] = self._crop_png("check")
             elif target is not None and not self.check_other.isChecked():
                 crops["check"] = target
             else:
                 crops["check"] = crop_or_keep("check", fallback_role="target")
         else:
-            crops["target"] = crop_or_keep("target")
-            if step.has_check:
+            if shared("target"):
+                step.roi = (
+                    self._search_area(self.picks["target"])
+                    if "target" in self.picks
+                    else existing.roi
+                )
+            else:
+                crops["target"] = crop_or_keep("target")
+            if step.has_check and not shared("check"):
                 crops["check"] = crop_or_keep("check")
-        if step.has_next:
+            if step.has_check and step.refs.get("check") == names["target"]:
+                step.has_check = False
+            if "check" in step.refs and step.refs["check"] == step.refs.get("target"):
+                step.has_check = False
+                del step.refs["check"]
+        if step.has_next and not shared("next"):
             crops["next"] = crop_or_keep("next")
         return step, {names[role]: data for role, data in crops.items()}
+
+    def _search_area(self, button: Template) -> Rect | None:
+        if button.rect is None:
+            return None
+        return search_area(
+            button.rect, self.library.screens.get(button.screen).resolution
+        )
+
+    def _point_button(self, existing: VisualStep | None) -> Template | None:
+        """The Button whose centre a coordinate step should tap, if any."""
+        if "target" in self.picks:
+            return self.picks["target"]
+        if existing is None or existing.point is not None:
+            return None
+        ref = existing.refs.get("target")
+        return next(
+            (t for t in self.templates.list() if t.key and t.key == ref), None
+        )
 
     def _has_screen_steps(self) -> bool:
         return any(
@@ -1245,9 +1792,17 @@ class FlowBuilderPage(QWidget):
     def _drawn_resolution(self) -> tuple[int, int] | None:
         """The flow's resolution once the drawn boxes are added to it."""
         current = self.draft.resolution
-        if self.image is None or not self.boxes:
+        sizes = {
+            self.library.screens.get(button.screen).resolution
+            for button in self.picks.values()
+        }
+        if self.image is not None and self.boxes:
+            sizes.add((self.image.shape[1], self.image.shape[0]))
+        if not sizes:
             return current
-        size = (self.image.shape[1], self.image.shape[0])
+        if len(sizes) > 1:
+            raise ValueError("All areas of a step must have the same resolution.")
+        (size,) = sizes
         if current not in (None, size) and self._has_screen_steps():
             raise ValueError(
                 f"This flow uses {current[0]} × {current[1]}, but the screenshot is "
@@ -1423,25 +1978,23 @@ class FlowBuilderPage(QWidget):
     def _selected(self) -> int:
         return self.step_list.currentRow()
 
-    def _thumbnail(self, step: VisualStep) -> QIcon:
+    def _thumbnail(self, step: VisualStep, records: dict[str, Template]) -> QIcon:
         names = step_templates(self.draft.flow_id, step)
         name = names.get("target") or names.get("check")
         if name is None:
             return QIcon()
         if name in self.pending_images:
             return QIcon(QPixmap.fromImage(QImage.fromData(self.pending_images[name])))
-        try:
-            for record in self.templates.list():
-                if record.name == name:
-                    return QIcon(str(record.path))
-        except OSError:
-            pass
-        return QIcon()
+        return QIcon(str(records[name].path)) if name in records else QIcon()
 
     def _render_steps(self, select: int = -1) -> None:
         self.step_list.clear()
         if self.draft is None:
             return
+        try:
+            records = {t.ref: t for t in self.templates.list()}
+        except OSError:
+            records = {}
         for item in self.draft.items:
             if isinstance(item, LockedStep):
                 text = f"{item.data.get('id')} · {item.data.get('action')} (kept as is)"
@@ -1456,18 +2009,25 @@ class FlowBuilderPage(QWidget):
                 )
                 row = QListWidgetItem(text)
             elif item.kind == "condition":
+                source = item.refs.get("check")
+                image = records[source].label if source in records else "image"
                 detail = (
-                    f"If image · Then {len(item.then_steps)} / Else {len(item.else_steps)}"
+                    f"If {image} · Then {len(item.then_steps)} / Else {len(item.else_steps)}"
                 )
                 text = (
                     f"{item.number:02d} · {item.label} ({detail})"
                     if item.label
                     else f"{item.number:02d} · {detail}"
                 )
-                row = QListWidgetItem(self._thumbnail(item), text)
+                row = QListWidgetItem(self._thumbnail(item, records), text)
             else:
                 if item.kind == "tap_image":
-                    detail = "Tap image"
+                    source = item.refs.get("target")
+                    detail = (
+                        f"Tap {records[source].label}"
+                        if source in records
+                        else "Tap image"
+                    )
                 else:
                     detail = f"Tap at {item.point[0]}, {item.point[1]}"
                 if item.has_next:
@@ -1477,7 +2037,7 @@ class FlowBuilderPage(QWidget):
                     if item.label
                     else f"{item.number:02d} · {detail}"
                 )
-                row = QListWidgetItem(self._thumbnail(item), text)
+                row = QListWidgetItem(self._thumbnail(item, records), text)
             row.setData(Qt.ItemDataRole.UserRole, item)
             self.step_list.addItem(row)
         if select >= 0:
@@ -1653,9 +2213,9 @@ class FlowBuilderPage(QWidget):
         pending = {n: d for n, d in self.pending_images.items() if n in names}
         try:
             saved = {
-                t.name: t.path
+                t.ref: t.path
                 for t in self.templates.list()
-                if t.name in names - pending.keys()
+                if t.ref in names - pending.keys()
             }
         except OSError as exc:
             notify(self, f"Cannot read templates: {exc}", "error", status=self.status)
@@ -1751,12 +2311,16 @@ class FlowBuilderPage(QWidget):
     def _outcome(self, state: str, message: str) -> None:
         self.last_outcome = state
         level = {"completed": "success", "stopped": "info"}.get(state, "error")
+        message = describe_refs(message, self.templates.list())
         notify(self, message, level, status=self.status)
 
     def _save_diagnostic(self, data: bytes, step_id: str, reason: str) -> None:
         try:
             record = DiagnosticRecord.from_png(
-                data, None, step_id=step_id, reason=reason
+                data,
+                None,
+                step_id=step_id,
+                reason=describe_refs(reason, self.templates.list()),
             )
         except ValueError:
             logger.warning("Diagnostic screenshot was invalid.")

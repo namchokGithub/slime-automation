@@ -15,7 +15,7 @@ Shared instructions for AI coding agents working in this repository, regardless 
 
 - **Project:** Slime Automation
 - **Purpose:** A local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
-- **Current state:** Desktop app with ADB device management, templates, workflow editing, Teach Mode, a dry-run Dashboard, a read-only Retry check, Flow Builder (build flows with waits and if/else conditions from screenshots, then run them live on the selected device), Logs, Settings, and a workflow engine API. The UI uses a frameless Fluent style with dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
+- **Current state:** Desktop app with ADB device management, templates, workflow editing, Teach Mode, a dry-run Dashboard, a read-only Retry check, Flow Builder (build flows with waits and if/else conditions from reusable Screens and Buttons, then run them live on the selected device), Logs, Settings, and a workflow engine API. The UI uses a frameless Fluent style with dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
 - **Requirements and roadmap:** `Overview.md`.
 - **Current behavior:** `docs/architecture.md`, `docs/workflows.md` (engine and Flow Builder), and `DESIGN.md` (UI).
 - **Improvement candidates:** `docs/system-context.md`.
@@ -53,7 +53,7 @@ slime-automation/
     app.py                 # Entry point and logging setup
     adb/                   # ADB client
     engine/                # Workflow models, runner, device adapter, Flow Builder conversion
-    storage/               # Template, workflow, and flow stores
+    storage/               # Screen, Button, template, workflow, and flow stores
     vision/                # Template matching, image resizing, retry-count OCR
     ui/                    # Main window, pages, dialogs, widgets, and themes
   tests/                   # Local tests
