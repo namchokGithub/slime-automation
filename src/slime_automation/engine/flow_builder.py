@@ -13,10 +13,13 @@ from typing import Literal
 from pydantic import ValidationError
 
 from slime_automation.engine.models import (
+    KEYS,
     Condition,
     Loop,
+    PressKey,
     RunWorkflow,
     Tap,
+    TapCenter,
     TapTemplate,
     Wait,
     WaitFor,
@@ -35,6 +38,8 @@ Role = Literal["target", "check", "next"]
 StepKind = Literal[
     "tap_image",
     "tap_point",
+    "tap_center",
+    "press_key",
     "wait",
     "wait_image",
     "condition",
@@ -42,9 +47,11 @@ StepKind = Literal[
     "run_flow",
 ]
 IMAGE_KINDS = ("tap_image", "tap_point", "wait_image", "condition")
+# Kinds that send input without checking the screen first.
+UNCHECKED_KINDS = ("tap_center", "press_key")
 
 _TEMPLATE_KEYS = ("template", "expected_state", "expected_next")
-_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond|loop|flow)$")
+_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond|loop|flow|center|key)$")
 
 
 @dataclass
@@ -66,6 +73,7 @@ class VisualStep:
     count: int = 1
     repeat_steps: list[dict] = field(default_factory=list)
     workflow: str = ""
+    key: str = "BACK"
 
     @property
     def nested(self) -> list[dict]:
@@ -106,6 +114,10 @@ def describe_step(
         detail = f"Tap {image}"
     elif action == "tap":
         detail = f"Tap at {step.get('x')}, {step.get('y')}"
+    elif action == "tap_center":
+        detail = "Tap the center of the screen"
+    elif action == "press_key":
+        detail = f"Press {KEYS.get(step.get('key'), step.get('key'))}"
     elif action == "wait":
         detail = f"Wait {step.get('seconds', 0):g} s"
     elif action == "wait_for":
@@ -320,6 +332,13 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
         if label:
             delay["name"] = label
         return [delay]
+    if step.kind in UNCHECKED_KINDS:
+        direct: dict = {"id": f"{prefix}_center", "action": "tap_center"}
+        if step.kind == "press_key":
+            direct = {"id": f"{prefix}_key", "action": "press_key", "key": step.key}
+        if label:
+            direct["name"] = label
+        return [direct]
     if step.kind == "run_flow":
         if not step.workflow:
             raise ValueError("Choose a flow to run.")
@@ -426,7 +445,7 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
 
 def uses_screen(steps: list[dict]) -> bool:
     """Whether the steps depend on the device resolution."""
-    neutral = ("wait", "loop", "run_workflow", "stop")
+    neutral = ("wait", "loop", "run_workflow", "stop", *UNCHECKED_KINDS)
     return any(step.get("action") not in neutral for step in walk_steps(steps))
 
 
@@ -587,6 +606,17 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
                 number=int(match.group(1)),
                 kind="wait",
                 seconds=step.seconds,
+                label=step.name,
+            )
+        elif match and match.group(2) == "center" and isinstance(step, TapCenter):
+            parsed = VisualStep(
+                number=int(match.group(1)), kind="tap_center", label=step.name
+            )
+        elif match and match.group(2) == "key" and isinstance(step, PressKey):
+            parsed = VisualStep(
+                number=int(match.group(1)),
+                kind="press_key",
+                key=step.key,
                 label=step.name,
             )
         elif match and match.group(2) == "flow" and isinstance(step, RunWorkflow):

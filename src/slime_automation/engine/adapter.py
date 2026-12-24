@@ -127,6 +127,9 @@ class AdbVisionDevice:
         self._bounds(serial, (x, y))
         self.adb.tap(serial, x, y)
 
+    def press_key(self, serial: str, key: str) -> None:
+        self.adb.press_key(serial, key)
+
     def swipe(
         self, serial: str, x1: int, y1: int, x2: int, y2: int, duration: int
     ) -> None:

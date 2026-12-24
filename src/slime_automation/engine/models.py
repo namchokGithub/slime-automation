@@ -10,6 +10,20 @@ Coordinate = Annotated[int, Field(ge=0, le=100000)]
 Pixels = Annotated[int, Field(ge=1, le=100000)]
 
 
+# Android key names that a step can press, with the text to show for each one.
+KEYS = {
+    "BACK": "Back",
+    "ENTER": "Enter",
+    "SPACE": "Space",
+    "TAB": "Tab",
+    "DPAD_UP": "Up arrow",
+    "DPAD_DOWN": "Down arrow",
+    "DPAD_LEFT": "Left arrow",
+    "DPAD_RIGHT": "Right arrow",
+    **{key: key for key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},
+}
+
+
 class Step(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: Identifier
@@ -49,6 +63,19 @@ class Swipe(Guarded):
     x2: Coordinate
     y2: Coordinate
     duration_ms: int = Field(gt=0, le=60000)
+
+
+class TapCenter(Step):
+    """Tap the middle of the screen without checking what is on it."""
+
+    action: Literal["tap_center"]
+
+
+class PressKey(Step):
+    """Press an Android key without checking what is on the screen."""
+
+    action: Literal["press_key"]
+    key: Literal[*KEYS]
 
 
 class Wait(Step):
@@ -100,6 +127,8 @@ WorkflowStep = Annotated[
     Tap
     | TapTemplate
     | Swipe
+    | TapCenter
+    | PressKey
     | Wait
     | WaitFor
     | Detect

@@ -128,6 +128,14 @@ class AdbClient:
         self._input_numbers(x, y)
         self._run("-s", self._serial(serial), "shell", "input", "tap", str(x), str(y))
 
+    def press_key(self, serial: str, key: str) -> None:
+        """Press an Android key, named as in `KEYCODE_BACK` without the prefix."""
+        if not re.fullmatch(r"[A-Z0-9_]+", key):
+            raise AdbError("Invalid key name.")
+        self._run(
+            "-s", self._serial(serial), "shell", "input", "keyevent", f"KEYCODE_{key}"
+        )
+
     def swipe(
         self, serial: str, x1: int, y1: int, x2: int, y2: int, duration_ms: int
     ) -> None:

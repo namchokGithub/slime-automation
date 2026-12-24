@@ -52,6 +52,7 @@ from slime_automation.engine.flow_builder import (
     FLOW_ID_PATTERN,
     IMAGE_KINDS,
     SCREEN_THRESHOLD,
+    UNCHECKED_KINDS,
     FlowDraft,
     LockedStep,
     Role,
@@ -74,7 +75,7 @@ from slime_automation.engine.flow_builder import (
     validate_box,
     workflow_refs,
 )
-from slime_automation.engine.models import Workflow
+from slime_automation.engine.models import KEYS, Workflow
 from slime_automation.engine.runner import WorkflowRunner, WorkflowStopped
 from slime_automation.storage.bundles import (
     BundleError,
@@ -148,6 +149,8 @@ MAX_BRANCH_LINES = 5
 ACTIONS = {
     "tap_image": "Find & Tap",
     "tap_point": "Tap Position",
+    "tap_center": "Tap Center",
+    "press_key": "Press Key",
     "wait_image": "Wait for Image",
     "wait": "Wait",
     "condition": "Condition",
@@ -504,6 +507,10 @@ class FlowBuilderPage(QWidget):
             "Copy steps of other saved flows after the selected step."
         )
         self.add_from_flow_button.clicked.connect(self._ask_copies)
+        self.duplicate_button = QPushButton("Duplicate")
+        self.duplicate_button.setToolTip("Copy the selected step below itself.")
+        self.duplicate_button.clicked.connect(self.duplicate_step)
+        left.addWidget(self.duplicate_button)
         left.addWidget(self.add_from_flow_button)
         splitter.addWidget(left_card)
 
@@ -623,6 +630,8 @@ class FlowBuilderPage(QWidget):
         settings.addWidget(self._section("Step settings"))
         self.step_name = QLineEdit()
         self.step_name.setPlaceholderText("Optional step name (e.g. Open Daily)")
+        self._loaded_name = ""  # the name of the selected step, not of a new one
+        self.step_name.textEdited.connect(self._name_typed)
         self.action = QComboBox()
         self.action.setAccessibleName("Action")
         for kind, title in ACTIONS.items():
@@ -638,6 +647,16 @@ class FlowBuilderPage(QWidget):
         self.wait_seconds.setRange(0.1, 3600)
         self.wait_seconds.setValue(1.0)
         self.wait_seconds.setSuffix(" s")
+        self.key_choice = QComboBox()
+        self.key_choice.setAccessibleName("Key to press")
+        for key, title in KEYS.items():
+            self.key_choice.addItem(title, key)
+        self.no_check_hint = QLabel(
+            "This does not check the screen first. On another screen it can press "
+            "something else, so put Wait for Image before it."
+        )
+        self.no_check_hint.setObjectName("hint")
+        self.no_check_hint.setWordWrap(True)
         self.check_other = QCheckBox("Use a separate screen check")
         self.check_other.setToolTip("Check a different area before tapping")
         self.has_next = QCheckBox("Wait for the next screen")
@@ -692,15 +711,18 @@ class FlowBuilderPage(QWidget):
         self.target_label = QLabel("Target")
         self.wait_label = QLabel("Wait time")
         self.flow_label = QLabel("Flow")
+        self.key_label = QLabel("Key")
         for label, field in (
             (QLabel("Action"), self.action),
             (self.target_label, self.target_select),
             (self.wait_label, self.wait_seconds),
             (self.flow_label, self.flow_choice),
+            (self.key_label, self.key_choice),
         ):
             label.setBuddy(field)
             settings.addWidget(label)
             settings.addWidget(field)
+        settings.addWidget(self.no_check_hint)
         settings.addWidget(self.condition_box)
         settings.addWidget(self.repeat_box)
         self.advanced_button = QToolButton()
@@ -828,7 +850,9 @@ class FlowBuilderPage(QWidget):
             self.up_button,
             self.down_button,
             self.delete_button,
+            self.duplicate_button,
             self.add_from_flow_button,
+            self.key_choice,
             self.wait_seconds,
             self.screen_select,
             self.screen_menu_button,
@@ -1539,7 +1563,7 @@ class FlowBuilderPage(QWidget):
 
     def _reset_step_editor(self) -> None:
         self._clear_boxes()
-        self.step_name.clear()
+        self._load_name("")
         self.cond_then = []
         self.cond_else = []
         self.repeat_steps = []
@@ -2028,8 +2052,24 @@ class FlowBuilderPage(QWidget):
     def _taps(self) -> bool:
         return self.action.currentData() in ("tap_image", "tap_point")
 
+    def _load_name(self, name: str) -> None:
+        self.step_name.setText(name)
+        self._loaded_name = name
+
+    def _name_typed(self, _text: str) -> None:
+        self._loaded_name = ""
+
+    def _drop_loaded_name(self) -> None:
+        """Do not give the selected step's name to another step."""
+        if self.step_name.text() == self._loaded_name:
+            self._load_name("")
+
     def _action_changed(self, *_args) -> None:
         kind = self.action.currentData()
+        self._drop_loaded_name()
+        for widget in (self.key_label, self.key_choice):
+            widget.setVisible(kind == "press_key")
+        self.no_check_hint.setVisible(kind in UNCHECKED_KINDS)
         has_image = kind in IMAGE_KINDS
         self.condition_box.setVisible(kind == "condition")
         self.repeat_box.setVisible(kind == "repeat")
@@ -2218,7 +2258,9 @@ class FlowBuilderPage(QWidget):
                 step.seconds = self.wait_seconds.value()
             elif kind == "run_flow":
                 step.workflow = self.flow_choice.currentData() or ""
-            else:
+            elif kind == "press_key":
+                step.key = self.key_choice.currentData()
+            elif kind == "repeat":
                 step.count = self.repeat_count.value()
                 step.repeat_steps = list(self.repeat_steps)
             step_data(self.draft.flow_id, step)  # report anything that is missing
@@ -2377,7 +2419,8 @@ class FlowBuilderPage(QWidget):
 
     def _has_screen_steps(self) -> bool:
         return any(
-            isinstance(item, LockedStep) or item.kind not in ("wait", "run_flow")
+            isinstance(item, LockedStep)
+            or item.kind not in ("wait", "run_flow", *UNCHECKED_KINDS)
             for item in self.draft.items
         )
 
@@ -2412,6 +2455,7 @@ class FlowBuilderPage(QWidget):
         self._loaded_roles = set()
 
     def add_step(self) -> None:
+        self._drop_loaded_name()
         if self.action.currentData() == "wait":
             self.add_wait(self.wait_seconds.value())
             return
@@ -2514,8 +2558,36 @@ class FlowBuilderPage(QWidget):
         """Copy steps of other flows after the selected step."""
         if self.draft is None or not choices:
             return
+        resolution = next((c.resolution for c in choices if c.uses_screen), None)
+        if not self._insert_copies([(c.flow_id, c.step) for c in choices], resolution):
+            return
+        count = len(choices)
+        self._done(
+            f"{count} {'step' if count == 1 else 'steps'} added. Save to keep "
+            f"{'it' if count == 1 else 'them'}."
+        )
+
+    def duplicate_step(self) -> None:
+        index = self._selected()
+        if self.draft is None or not 0 <= index < len(self.draft.items):
+            self._warn("Select a step to duplicate.")
+            return
+        item = self.draft.items[index]
+        if not isinstance(item, VisualStep):
+            self._warn("Steps not made here cannot be duplicated.")
+            return
+        if self._insert_copies([(self.draft.flow_id, item)], None):
+            self._done(f"Step {item.number:02d} duplicated. Save to keep the copy.")
+
+    def _insert_copies(
+        self,
+        steps: list[tuple[str, VisualStep]],
+        resolution: tuple[int, int] | None,
+    ) -> bool:
+        """Copy steps, each with the ID of its flow, below the selected step."""
         records = self._step_images()
-        private = {
+        pending = self.pending_images
+        private = pending.keys() | {
             ref
             for ref, record in records.items()
             if not record.key and is_builder_template(record.category, record.name)
@@ -2523,24 +2595,27 @@ class FlowBuilderPage(QWidget):
         copies: list[VisualStep] = []
         images: dict[str, bytes] = {}
         try:
-            for choice in choices:
+            for flow_id, source in steps:
                 step, names = copy_step(
-                    choice.step,
-                    choice.flow_id,
+                    source,
+                    flow_id,
                     self.draft.flow_id,
                     next_number(self.draft, len(copies)),
                     private,
                 )
                 copies.append(step)
                 for new, old in names.items():
-                    images[new] = records[old].path.read_bytes()
+                    images[new] = (
+                        pending[old]
+                        if old in pending
+                        else records[old].path.read_bytes()
+                    )
                 used = template_refs(step_data(self.draft.flow_id, step))
                 if used - records.keys() - images.keys():
                     raise ValueError("An image of these steps is missing.")
         except (OSError, ValueError) as exc:
             self._error(f"Not added: {exc}")
-            return
-        resolution = next((c.resolution for c in choices if c.uses_screen), None)
+            return False
         if resolution is not None and not self._has_screen_steps():
             self.draft.resolution = resolution
             if self.image is None:
@@ -2551,11 +2626,7 @@ class FlowBuilderPage(QWidget):
         self.pending_images.update(images)
         self.dirty = True
         self._render_steps(at + len(copies) - 1)
-        count = len(copies)
-        self._done(
-            f"{count} {'step' if count == 1 else 'steps'} added. Save to keep "
-            f"{'it' if count == 1 else 'them'}."
-        )
+        return True
 
     def update_step(self) -> None:
         index = self._selected()
@@ -2601,11 +2672,11 @@ class FlowBuilderPage(QWidget):
             return
         item = self.draft.items[index]
         if not isinstance(item, VisualStep):
-            self.step_name.clear()
+            self._load_name("")
             self._refresh_step_previews(None)
             return
-        self.step_name.setText(item.label)
         self.set_action(item.kind)
+        self._load_name(item.label)
         self.check_other.setChecked(item.has_check)
         self.has_next.setChecked(item.has_next)
         self._loaded_roles = {
@@ -2613,6 +2684,10 @@ class FlowBuilderPage(QWidget):
             for role, used in (("check", item.has_check), ("next", item.has_next))
             if used
         }
+        if item.kind in UNCHECKED_KINDS:
+            self.key_choice.setCurrentIndex(self.key_choice.findData(item.key))
+            self._refresh_step_previews(None)
+            return
         if item.kind == "wait":
             self.wait_seconds.setValue(item.seconds)
             self._refresh_step_previews(None)
@@ -2733,6 +2808,10 @@ class FlowBuilderPage(QWidget):
             return f"Run {flows.get(item.workflow, item.workflow)}"
         if item.kind == "repeat":
             return f"Repeat {item.count} times"
+        if item.kind == "tap_center":
+            return "Tap the center of the screen"
+        if item.kind == "press_key":
+            return f"Press {KEYS.get(item.key, item.key)}"
         if item.kind == "wait":
             return f"Wait {item.seconds:g} s"
         if item.kind == "wait_image":

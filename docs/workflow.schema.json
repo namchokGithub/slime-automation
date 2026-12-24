@@ -57,10 +57,12 @@
                 "condition": "#/$defs/Condition",
                 "detect": "#/$defs/Detect",
                 "loop": "#/$defs/Loop",
+                "press_key": "#/$defs/PressKey",
                 "run_workflow": "#/$defs/RunWorkflow",
                 "stop": "#/$defs/Stop",
                 "swipe": "#/$defs/Swipe",
                 "tap": "#/$defs/Tap",
+                "tap_center": "#/$defs/TapCenter",
                 "tap_template": "#/$defs/TapTemplate",
                 "wait": "#/$defs/Wait",
                 "wait_for": "#/$defs/WaitFor"
@@ -76,6 +78,12 @@
               },
               {
                 "$ref": "#/$defs/Swipe"
+              },
+              {
+                "$ref": "#/$defs/TapCenter"
+              },
+              {
+                "$ref": "#/$defs/PressKey"
               },
               {
                 "$ref": "#/$defs/Wait"
@@ -111,10 +119,12 @@
                 "condition": "#/$defs/Condition",
                 "detect": "#/$defs/Detect",
                 "loop": "#/$defs/Loop",
+                "press_key": "#/$defs/PressKey",
                 "run_workflow": "#/$defs/RunWorkflow",
                 "stop": "#/$defs/Stop",
                 "swipe": "#/$defs/Swipe",
                 "tap": "#/$defs/Tap",
+                "tap_center": "#/$defs/TapCenter",
                 "tap_template": "#/$defs/TapTemplate",
                 "wait": "#/$defs/Wait",
                 "wait_for": "#/$defs/WaitFor"
@@ -130,6 +140,12 @@
               },
               {
                 "$ref": "#/$defs/Swipe"
+              },
+              {
+                "$ref": "#/$defs/TapCenter"
+              },
+              {
+                "$ref": "#/$defs/PressKey"
               },
               {
                 "$ref": "#/$defs/Wait"
@@ -258,10 +274,12 @@
                 "condition": "#/$defs/Condition",
                 "detect": "#/$defs/Detect",
                 "loop": "#/$defs/Loop",
+                "press_key": "#/$defs/PressKey",
                 "run_workflow": "#/$defs/RunWorkflow",
                 "stop": "#/$defs/Stop",
                 "swipe": "#/$defs/Swipe",
                 "tap": "#/$defs/Tap",
+                "tap_center": "#/$defs/TapCenter",
                 "tap_template": "#/$defs/TapTemplate",
                 "wait": "#/$defs/Wait",
                 "wait_for": "#/$defs/WaitFor"
@@ -277,6 +295,12 @@
               },
               {
                 "$ref": "#/$defs/Swipe"
+              },
+              {
+                "$ref": "#/$defs/TapCenter"
+              },
+              {
+                "$ref": "#/$defs/PressKey"
               },
               {
                 "$ref": "#/$defs/Wait"
@@ -314,6 +338,85 @@
         "steps"
       ],
       "title": "Loop",
+      "type": "object"
+    },
+    "PressKey": {
+      "additionalProperties": false,
+      "description": "Press an Android key without checking what is on the screen.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "press_key",
+          "title": "Action",
+          "type": "string"
+        },
+        "key": {
+          "enum": [
+            "BACK",
+            "ENTER",
+            "SPACE",
+            "TAB",
+            "DPAD_UP",
+            "DPAD_DOWN",
+            "DPAD_LEFT",
+            "DPAD_RIGHT",
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X",
+            "Y",
+            "Z",
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9"
+          ],
+          "title": "Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "key"
+      ],
+      "title": "PressKey",
       "type": "object"
     },
     "RunWorkflow": {
@@ -531,6 +634,34 @@
       "title": "Tap",
       "type": "object"
     },
+    "TapCenter": {
+      "additionalProperties": false,
+      "description": "Tap the middle of the screen without checking what is on it.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "action": {
+          "const": "tap_center",
+          "title": "Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "action"
+      ],
+      "title": "TapCenter",
+      "type": "object"
+    },
     "TapTemplate": {
       "additionalProperties": false,
       "properties": {
@@ -744,10 +875,12 @@
             "condition": "#/$defs/Condition",
             "detect": "#/$defs/Detect",
             "loop": "#/$defs/Loop",
+            "press_key": "#/$defs/PressKey",
             "run_workflow": "#/$defs/RunWorkflow",
             "stop": "#/$defs/Stop",
             "swipe": "#/$defs/Swipe",
             "tap": "#/$defs/Tap",
+            "tap_center": "#/$defs/TapCenter",
             "tap_template": "#/$defs/TapTemplate",
             "wait": "#/$defs/Wait",
             "wait_for": "#/$defs/WaitFor"
@@ -763,6 +896,12 @@
           },
           {
             "$ref": "#/$defs/Swipe"
+          },
+          {
+            "$ref": "#/$defs/TapCenter"
+          },
+          {
+            "$ref": "#/$defs/PressKey"
           },
           {
             "$ref": "#/$defs/Wait"

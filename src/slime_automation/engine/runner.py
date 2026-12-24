@@ -12,10 +12,12 @@ from slime_automation.engine.models import (
     Condition,
     Detect,
     Loop,
+    PressKey,
     RunWorkflow,
     Stop,
     Swipe,
     Tap,
+    TapCenter,
     TapTemplate,
     Wait,
     WaitFor,
@@ -72,6 +74,7 @@ class DeviceAdapter(Protocol):
     def swipe(
         self, serial: str, x1: int, y1: int, x2: int, y2: int, duration: int
     ) -> None: ...
+    def press_key(self, serial: str, key: str) -> None: ...
     def is_connected(self, serial: str) -> bool: ...
     def screen_size(self, serial: str) -> tuple[int, int]: ...
 
@@ -302,6 +305,25 @@ class WorkflowRunner:
                 )
             )
 
+    def _send_unchecked(
+        self, step: TapCenter | PressKey, serial: str, deadline: float
+    ) -> None:
+        """Send input that does not depend on what is on the screen."""
+        if isinstance(step, TapCenter):
+            width, height = self.device.screen_size(serial)
+        while True:
+            self._check(serial, deadline)
+            with self.control:
+                if self.paused:
+                    continue
+                if self.stopped:
+                    raise WorkflowStopped("Workflow stopped by user.")
+                if isinstance(step, TapCenter):
+                    self.device.tap(serial, width // 2, height // 2)
+                else:
+                    self.device.press_key(serial, step.key)
+                return
+
     def _report_progress(self, step, within) -> None:
         if self.on_progress:
             self.on_progress(StepProgress(self._index, step, within))
@@ -412,6 +434,9 @@ class WorkflowRunner:
                     min(limit, self.count + child.max_steps),
                     (*within, (step, 0)),
                 )
+            elif isinstance(step, (TapCenter, PressKey)):
+                if not dry_run:
+                    self._send_unchecked(step, serial, deadline)
             elif isinstance(step, (Tap, TapTemplate, Swipe)):
                 while True:
                     self._check(serial, deadline)

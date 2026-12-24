@@ -14,7 +14,7 @@ Run from the project root to reuse settings, templates, workflows, and diagnosti
 ## Getting started
 
 1. **Connect**. Open BlueStacks, choose **Find devices**, and select an online device. Use **Advanced connection** to enter an ADB path, host, or port. **Device tools & screenshot** provides capture and export.
-2. **Build Flow**. Open or capture a screenshot, draw around a game button, then add the step and save the flow. Reuse saved Screens and Buttons, copy steps from other flows with **Add from flow…**, and add waits, repeats, conditions with Then and Else branches, or steps that run another flow. **Edit Flow** renames, duplicates, deletes, imports, and exports flows; an exported ZIP file includes the images. Run also has **Import** and **Export** for saved flows.
+2. **Build Flow**. Open or capture a screenshot, draw around a game button, then add the step and save the flow. Reuse saved Screens and Buttons, copy steps with **Duplicate** or from other flows with **Add from flow…**, tap the screen center, press an Android key, and add waits, repeats, conditions with Then and Else branches, or steps that run another flow. **Edit Flow** renames, duplicates, deletes, imports, and exports flows; an exported ZIP file includes the images. Run also has **Import** and **Export** for saved flows.
 3. **Run**. Choose a saved flow, verify the selected device, and click **Run flow**. The first live run per device in a session asks for confirmation. Follow the current step and result in **Run activity**. **Stop run** requests a stop after the current operation.
 
 Open **Tools** for dry runs, retry checks, the Library, logs, and settings.

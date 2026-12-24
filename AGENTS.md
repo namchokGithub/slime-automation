@@ -80,7 +80,7 @@ The other directories in `Overview.md` (`actions/`, `models/`, `config/`, `worke
 ### Project-Specific Rules
 
 - Keep automation independent of the GUI; separate ADB, vision, workflow execution, and presentation.
-- Target the explicitly selected device; validate workflow definitions and expected screen states before actions.
+- Target the explicitly selected device; validate workflow definitions and expected screen states before actions. `tap_center` and `press_key` are the only actions that skip the screen check (user decision, 2026-12-25).
 - Use QThread workers and signals for background GUI work, cooperative cancellation, and timeouts for external ADB commands.
 - Do not hardcode device addresses, screen resolutions, or machine-specific paths. Use pathlib, type hints, and structured logging.
 - Operate locally; do not modify game files or memory, manipulate network traffic, or bypass anti-cheat mechanisms.

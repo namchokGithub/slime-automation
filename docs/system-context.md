@@ -25,7 +25,7 @@ The repository implements tools for preparing, editing, and observing workflows.
 | Flow Builder | Screenshot normalization, box-to-step conversion, waits, Wait for Image, if/else conditions, repeats, running other flows, reordering, flow save, rename, duplicate, delete, JSON editing, ZIP export and import with images, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/storage/bundles.py`, `src/slime_automation/ui/pages/flow_builder.py` |
 | Predator observations | Nine detection-only screen observations with a CLI entry point | `src/slime_automation/engine/observe.py`, `workflows/predator_observe/` |
 
-Supported workflow actions are `tap`, `tap_template`, `swipe`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. See [workflows.md](workflows.md) and [predator-observe.md](predator-observe.md) for behavior and limitations.
+Supported workflow actions are `tap`, `tap_template`, `swipe`, `tap_center`, `press_key`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. See [workflows.md](workflows.md) and [predator-observe.md](predator-observe.md) for behavior and limitations.
 
 ## Architecture and local data
 

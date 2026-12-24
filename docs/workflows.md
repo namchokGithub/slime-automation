@@ -2,11 +2,13 @@
 
 The engine is also available through the GUI: Build Flow builds and manages flows from screenshots, and the dry run and retry tool inspects workflows. Run executes saved local flows live on the explicitly selected device. Read-only Predator observation prototypes are provided in `workflows/predator_observe/`; no playable game workflow is provided or verified. See `docs/predator-observe.md`. Do not use it for unattended game automation until real transitions and safety rules have been validated.
 
-`Workflow.model_validate_json()` validates JSON, and `Workflow.model_json_schema()` generates its schema; `workflow.schema.json` is the corresponding snapshot. Step IDs are unique within each workflow. Templates and workflows are referenced by IDs, which must be supplied in explicit mappings by the caller. Input actions require `expected_state` (a template ID); optional `expected_next` is checked after actual input. `tap_template` also requires a target template. A missing state, target, disconnection, timeout, recursion, or execution limit stops the run. Coordinate actions are bounds-checked by the ADB adapter.
+`Workflow.model_validate_json()` validates JSON, and `Workflow.model_json_schema()` generates its schema; `workflow.schema.json` is the corresponding snapshot. Step IDs are unique within each workflow. Templates and workflows are referenced by IDs, which must be supplied in explicit mappings by the caller. `tap`, `tap_template`, and `swipe` require `expected_state` (a template ID); optional `expected_next` is checked after actual input. `tap_template` also requires a target template. A missing state, target, disconnection, timeout, recursion, or execution limit stops the run. Coordinate actions are bounds-checked by the ADB adapter.
 
 An optional workflow `resolution` `[width, height]` records the screen size that the steps were made for. Before the first step, the runner compares it with the size of a device screenshot, and does the same for every sub-workflow the run can reach. A difference stops both live and dry runs with no input sent. A workflow without `resolution` runs without this check.
 
-Supported actions: `tap`, `tap_template`, `swipe`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. Loops and nesting are bounded by `count` and the root workflow `max_steps` and `timeout`. Condition steps contain `then` and `otherwise` lists. `wait_for` supports bounded `retry_limit`; retries only repeat detection, never an input action. Optional ROI `[x, y, width, height]` is in screenshot pixels. A `stop` step raises `WorkflowStopped`.
+Supported actions: `tap`, `tap_template`, `swipe`, `tap_center`, `press_key`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. Loops and nesting are bounded by `count` and the root workflow `max_steps` and `timeout`. Condition steps contain `then` and `otherwise` lists. `wait_for` supports bounded `retry_limit`; retries only repeat detection, never an input action. Optional ROI `[x, y, width, height]` is in screenshot pixels. A `stop` step raises `WorkflowStopped`.
+
+`tap_center` and `press_key` are the exceptions to checking the screen before input, by user decision (2026-12-25). They have no `expected_state` and send the input whatever is on the screen, so put a `wait_for` step before them when the screen matters. `tap_center` taps the middle of the current screen. `press_key` sends one Android key through ADB: Back, Enter, Space, Tab, an arrow, a letter, or a digit. A key that BlueStacks itself maps to a control may not work this way, because BlueStacks reads those from its own window.
 
 A small example (template IDs must be supplied by the caller):
 
@@ -23,7 +25,7 @@ A small example (template IDs must be supplied by the caller):
 }
 ```
 
-For dry runs pass `dry_run=True` explicitly to `WorkflowRunner.run`. Detection and branching run normally, but tap and swipe are skipped; expected-next verification is also skipped because the input was not sent. Call `pause()`, `resume()`, or `stop()` from another thread. Pause revalidates image detections before input; an in-flight ADB command cannot be interrupted and must finish or time out first. The global timeout continues while paused. On failure the adapter attempts a screenshot, retained in memory as `runner.last_diagnostic`; Dashboard also attempts to save it under `.slime-automation/diagnostics/`; failures while capturing it do not replace the original error.
+For dry runs pass `dry_run=True` explicitly to `WorkflowRunner.run`. Detection and branching run normally, but all input is skipped; expected-next verification is also skipped because the input was not sent. Call `pause()`, `resume()`, or `stop()` from another thread. Pause revalidates image detections before input; an in-flight ADB command cannot be interrupted and must finish or time out first. The global timeout continues while paused. On failure the adapter attempts a screenshot, retained in memory as `runner.last_diagnostic`; Dashboard also attempts to save it under `.slime-automation/diagnostics/`; failures while capturing it do not replace the original error.
 
 The process-wide device guard prevents two engine workers in this application process from controlling the same serial concurrently. It does not coordinate with other applications or processes. Image matching cannot infer purchases or refill actions from arbitrary coordinates. Live runs from Flow Builder are enabled by user decision (2026-12-03): the user is responsible for flows that could spend resources and should review actual screen transitions first. Additional game-specific safety mechanisms remain future work.
 
@@ -41,6 +43,8 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 | Wait | `sNN_delay` (`wait`) |
 | Condition | `sNN_cond` (`condition` on the drawn image, with the **Then** and **Else** steps as `then` and `otherwise`) |
 | Repeat | `sNN_loop` (`loop`, 1–100 times) |
+| Tap Center | `sNN_center` (`tap_center`), no screen check |
+| Press Key | `sNN_key` (`press_key`), no screen check |
 | Run Flow | `sNN_flow` (`run_workflow`) |
 
 A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open a step editor with a form for each engine action, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
@@ -49,7 +53,9 @@ A **Repeat** step runs the steps inside it a set number of times. Edit them with
 
 A **Run Flow** step runs another saved flow, so one flow can combine several. The list leaves out flows that would call the open flow again. The other flow runs as it was last saved. Its time counts toward the time limit of the flow that runs it, so raise **Time limit** for a combined flow. All flows in one run must have the same resolution.
 
-### Adding steps from other flows
+### Copying steps
+
+**Duplicate** copies the selected step below itself, with its own images and settings. It also works before the flow is saved.
 
 **Add from flow…** under the step list copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
 

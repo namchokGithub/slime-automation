@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from slime_automation.engine.models import WorkflowStep
+from slime_automation.engine.models import KEYS, WorkflowStep
 from slime_automation.ui.pages.settings import (
     read_creation_defaults,
     read_retry_default,
@@ -42,6 +42,8 @@ class StepEditor(QDialog):
         "tap_template",
         "tap",
         "swipe",
+        "tap_center",
+        "press_key",
         "wait",
         "condition",
         "loop",
@@ -144,6 +146,11 @@ class StepEditor(QDialog):
             field.validator().setLocale(QLocale.c())
             self.coords[key] = field
             self._row(key, label, field)
+        self.key = QComboBox()
+        for key, label in KEYS.items():
+            self.key.addItem(label, key)
+        self.key.setCurrentIndex(max(0, self.key.findData(source.get("key"))))
+        self._row("key", "Key", self.key)
         roi_widget = QWidget()
         roi_layout = QHBoxLayout(roi_widget)
         roi_layout.setContentsMargins(0, 0, 0, 0)
@@ -268,6 +275,8 @@ class StepEditor(QDialog):
                 "y2",
                 "duration",
             },
+            "tap_center": set(),
+            "press_key": {"key"},
             "wait": {"seconds"},
             "condition": {"template", "threshold", "roi", "then", "otherwise"},
             "loop": {"count", "loop_steps"},
@@ -344,6 +353,8 @@ class StepEditor(QDialog):
                 timeout=self._number("timeout", self.timeout),
                 retry_limit=self._number("retry_limit", self.retry),
             )
+        if action == "press_key":
+            data["key"] = self.key.currentData()
         if action == "wait":
             data["seconds"] = self._number("seconds", self.seconds)
         if action in ("tap", "swipe"):
