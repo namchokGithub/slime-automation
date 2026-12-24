@@ -30,7 +30,7 @@ Use **Workflows** to create, edit, import, or export workflow JSON. **Teach Mode
 Run local tests and lint checks on Windows:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q --tb=short --basetemp="$env:TEMP\slime-pytest"
 .\.venv\Scripts\ruff.exe check .
 ```
 
