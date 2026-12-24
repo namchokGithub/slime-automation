@@ -71,7 +71,8 @@ def save_flow(
         data = to_workflow_data(draft)
     except ValueError as exc:
         raise FlowSaveError(str(exc)) from exc
-    required = required_templates(draft)
+    # Images of nested steps are only listed here while they are new.
+    required = required_templates(draft) | (locked_templates(draft) & images.keys())
     thresholds = _thresholds(draft)
     try:
         records = templates.list()
@@ -94,7 +95,12 @@ def save_flow(
     try:
         for name in sorted(required & images.keys() - own.keys()):
             created.append(
-                templates.create(images[name], name, draft.flow_id, thresholds[name])
+                templates.create(
+                    images[name],
+                    name,
+                    draft.flow_id,
+                    thresholds.get(name, SCREEN_THRESHOLD),
+                )
             )
         if path is None:
             entry = workflows.create(data)
@@ -112,7 +118,12 @@ def save_flow(
     for name in sorted(required & images.keys() & own.keys()):
         try:
             templates.replace_image(own[name].id, images[name])
-            templates.update(own[name].id, name, draft.flow_id, thresholds[name])
+            templates.update(
+                own[name].id,
+                name,
+                draft.flow_id,
+                thresholds.get(name, SCREEN_THRESHOLD),
+            )
         except (TemplateError, OSError) as exc:
             problems.append(f"{name}: {exc}")
     keep = required | shared_templates(draft) | locked_templates(draft)

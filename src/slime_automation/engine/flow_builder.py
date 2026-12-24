@@ -5,7 +5,9 @@ Pure functions only: no Qt, ADB, or storage access.
 
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
+from itertools import count
 from typing import Literal
 
 from pydantic import ValidationError
@@ -132,8 +134,9 @@ def _visual(draft: FlowDraft) -> list[VisualStep]:
     return [item for item in draft.items if isinstance(item, VisualStep)]
 
 
-def next_number(draft: FlowDraft) -> int:
-    number = max((item.number for item in _visual(draft)), default=0) + 1
+def next_number(draft: FlowDraft, extra: int = 0) -> int:
+    """The number for a new step when `extra` other steps are also being added."""
+    number = max((item.number for item in _visual(draft)), default=0) + 1 + extra
     if number > MAX_NUMBER:
         raise ValueError(f"A flow can have at most {MAX_NUMBER} builder steps.")
     return number
@@ -421,6 +424,54 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
     return [wait, tap]
 
 
+def uses_screen(steps: list[dict]) -> bool:
+    """Whether the steps depend on the device resolution."""
+    neutral = ("wait", "loop", "run_workflow", "stop")
+    return any(step.get("action") not in neutral for step in walk_steps(steps))
+
+
+def copy_step(
+    step: VisualStep, source_id: str, flow_id: str, number: int, private: set[str]
+) -> tuple[VisualStep, dict[str, str]]:
+    """Copy a step of flow `source_id` into flow `flow_id`.
+
+    `private` holds the images that belong to a step rather than being shared. The
+    second result maps the names of the images to create to the images to copy.
+    """
+    refs: dict[Role, str] = {}
+    images: dict[str, str] = {}
+    for role, name in step_templates(source_id, step).items():
+        if name in private:
+            images[template_name(flow_id, number, role)] = name
+        else:
+            refs[role] = name
+    nested = {
+        name: f"{flow_id}__s{number:02d}_step{index}"
+        for index, name in enumerate(
+            sorted(template_refs(step.nested) & private), start=1
+        )
+    }
+    images |= {new: old for old, new in nested.items()}
+    ids = count(1)
+
+    def copy(steps: list[dict]) -> list[dict]:
+        # Step IDs are unique in a workflow, so nested steps need new ones.
+        result = deepcopy(replace_refs(steps, nested, {}))
+        for inner in walk_steps(result):
+            inner["id"] = f"s{number:02d}_step{next(ids)}"
+        return result
+
+    copied = replace(
+        step,
+        number=number,
+        refs=refs,
+        then_steps=copy(step.then_steps),
+        else_steps=copy(step.else_steps),
+        repeat_steps=copy(step.repeat_steps),
+    )
+    return copied, images
+
+
 def step_owners(draft: FlowDraft) -> list[int]:
     """The index in `draft.items` that each step of the workflow belongs to."""
     return [
@@ -642,7 +693,7 @@ def validate_box(rect: Rect, bounds: Size) -> None:
 
 def is_builder_template(flow_id: str, name: str) -> bool:
     """True only for names Flow Builder generates for this flow."""
-    pattern = rf"{re.escape(flow_id)}__s\d{{2}}_(target|check|next)"
+    pattern = rf"{re.escape(flow_id)}__s\d{{2}}_(target|check|next|step\d{{1,3}})"
     return re.fullmatch(pattern, name) is not None
 
 

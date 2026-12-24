@@ -62,14 +62,14 @@ QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selec
 
 /* Checks and radios */
 QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #A9B8CC; border-radius: 4px; background: #FFFFFF; }
+QCheckBox::indicator, QListWidget::indicator { width: 16px; height: 16px; border: 1px solid #A9B8CC; border-radius: 4px; background: #FFFFFF; }
 QCheckBox::indicator:hover { background: #E0E9F5; }
-QCheckBox::indicator:checked { background: #005FB8; border-color: #005FB8; image: url({icons}/check-light.svg); }
+QCheckBox::indicator:checked, QListWidget::indicator:checked { background: #005FB8; border-color: #005FB8; image: url({icons}/check-light.svg); }
 QRadioButton::indicator { width: 16px; height: 16px; border: 1px solid #A9B8CC; border-radius: 9px; background: #FFFFFF; }
 QRadioButton::indicator:checked { border: none; width: 18px; height: 18px; image: url({icons}/radio-light.svg); }
 
 /* Lists and tables */
-QListWidget#stepList { background: #FFFFFF; border: 1px solid #C6D1E0; border-radius: 6px; margin-top: 0; padding: 4px; }
+QListWidget#stepList, QListWidget#stepPicker { background: #FFFFFF; border: 1px solid #C6D1E0; border-radius: 6px; margin-top: 0; padding: 4px; }
 QListWidget#stepList::item { padding: 6px 8px; border-left: 3px solid transparent; }
 QLabel#stepPreviewThumb { background: #EDF2F8; border: 1px solid #A9B8CC; border-radius: 4px; }
 QTableWidget { background: #EDF2F8; alternate-background-color: #E0E9F5; gridline-color: #C6D1E0; selection-background-color: #D6E7FE; selection-color: #1B1B1B; border: 1px solid #C6D1E0; border-radius: 6px; }
@@ -158,3 +158,6 @@ QFrame#runStep QLabel { background: transparent; }
 QFrame#runStep[state="running"] { background: #D6E7FE; }
 QFrame#runStep[state="error"] { background: #F8E1E5; }
 QFrame#runStep[state="running"] QLabel#runStepTitle, QFrame#runStep[state="error"] QLabel#runStepTitle { font-weight: 600; }
+
+QListWidget#stepPicker::item { padding: 6px 8px; }
+QListWidget#stepPicker::item:disabled { color: #7C8BA1; }

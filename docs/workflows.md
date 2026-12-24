@@ -49,6 +49,14 @@ A **Repeat** step runs the steps inside it a set number of times. Edit them with
 
 A **Run Flow** step runs another saved flow, so one flow can combine several. The list leaves out flows that would call the open flow again. The other flow runs as it was last saved. Its time counts toward the time limit of the flow that runs it, so raise **Time limit** for a combined flow. All flows in one run must have the same resolution.
 
+### Adding steps from other flows
+
+**Add from flow…** under the step list copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
+
+- A Button stays shared: moving it later updates every flow that uses it. Its step searches only the area around the Button's position, so a **Next** or **OK** button in another place needs a Button of its own.
+- An image that was drawn for one step is copied, also when it is used inside a condition or repeat. The copy belongs to the open flow.
+- A step cannot be added when it was made for another resolution, an image is missing, it was not made in Build Flow, or it would make the flow run itself.
+
 ### Managing flows
 
 **Edit Flow** works on the open flow. **Duplicate**, **Export**, and **Edit JSON** save it first if it has changes.

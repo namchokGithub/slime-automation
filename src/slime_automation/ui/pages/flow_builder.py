@@ -57,16 +57,20 @@ from slime_automation.engine.flow_builder import (
     Role,
     VisualStep,
     box_center,
+    copy_step,
     describe_step,
     draft_uses,
     from_workflow,
+    is_builder_template,
     move_in_draft,
     next_number,
     normalization_mode,
     search_area,
     step_data,
     step_templates,
+    template_name,
     template_refs,
+    uses_screen,
     validate_box,
     workflow_refs,
 )
@@ -103,6 +107,11 @@ from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticV
 from slime_automation.ui.dialogs.flow_json import FlowJsonDialog
 from slime_automation.ui.dialogs.normalize_image import NormalizeImageDialog
 from slime_automation.ui.dialogs.step_order import StepOrderDialog
+from slime_automation.ui.dialogs.step_picker import (
+    FlowChoices,
+    StepChoice,
+    StepPickerDialog,
+)
 from slime_automation.ui.dialogs.template_editor import CropView
 from slime_automation.ui.pages.devices import AdbWorker
 from slime_automation.ui.pages.settings import (
@@ -490,6 +499,12 @@ class FlowBuilderPage(QWidget):
         for button in (self.up_button, self.down_button, self.delete_button):
             moves.addWidget(button)
         left.addLayout(moves)
+        self.add_from_flow_button = QPushButton("Add from flow…")
+        self.add_from_flow_button.setToolTip(
+            "Copy steps of other saved flows after the selected step."
+        )
+        self.add_from_flow_button.clicked.connect(self._ask_copies)
+        left.addWidget(self.add_from_flow_button)
         splitter.addWidget(left_card)
 
         image_card, image_box = self._card()
@@ -813,6 +828,7 @@ class FlowBuilderPage(QWidget):
             self.up_button,
             self.down_button,
             self.delete_button,
+            self.add_from_flow_button,
             self.wait_seconds,
             self.screen_select,
             self.screen_menu_button,
@@ -2420,6 +2436,127 @@ class FlowBuilderPage(QWidget):
             status=self.status,
         )
 
+    # ----- steps of other flows ---------------------------------------------------
+
+    def step_choices(self) -> list[FlowChoices]:
+        """The steps of the other saved flows, and why some cannot be added."""
+        records = self._step_images()
+        usable = {ref for ref, record in records.items() if record.path.is_file()}
+        labels, flows = self.step_names()
+        callable_flows = self._callable_flows(builtin=True)
+        needed = self.draft.resolution if self._has_screen_steps() else None
+
+        def problem(data: list[dict], resolution: tuple[int, int] | None) -> str:
+            if template_refs(data) - usable:
+                return "An image of this step is missing."
+            for name in workflow_refs(data):
+                if name not in flows:
+                    return "The flow it runs is missing."
+                if name not in callable_flows:
+                    return "This flow would run itself."
+            if uses_screen(data) and self._has_screen_steps() and resolution != needed:
+                if resolution is None:
+                    return "Its flow has no recorded resolution."
+                return f"Made for {resolution[0]} × {resolution[1]}."
+            return ""
+
+        result = []
+        for entry in self.workflows.list():
+            workflow = entry.workflow
+            if workflow is None or entry.builtin or workflow.id == self.draft.flow_id:
+                continue
+            draft = from_workflow(workflow)
+            choices = []
+            for item in draft.items:
+                title = self._step_title(item, labels, flows)
+                if isinstance(item, LockedStep):
+                    choices.append(
+                        StepChoice(
+                            workflow.id,
+                            item,
+                            title,
+                            QIcon(),
+                            "This step was not made in Build Flow.",
+                        )
+                    )
+                    continue
+                data = step_data(workflow.id, item)
+                choices.append(
+                    StepChoice(
+                        workflow.id,
+                        item,
+                        title,
+                        self._thumbnail(workflow.id, item, records, {}),
+                        problem(data, draft.resolution),
+                        uses_screen(data),
+                        draft.resolution,
+                    )
+                )
+            result.append((workflow.id, workflow.name, choices))
+        return sorted(result, key=lambda flow: flow[1].casefold())
+
+    def _ask_copies(self) -> None:
+        if not self._flow_is_open():
+            return
+        try:
+            flows = self.step_choices()
+        except OSError as exc:
+            self._error(f"Cannot read workflows: {exc}")
+            return
+        if not flows:
+            self._warn("No other saved flow has steps to add.")
+            return
+        dialog = StepPickerDialog(flows, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.add_copies(dialog.chosen())
+
+    def add_copies(self, choices: list[StepChoice]) -> None:
+        """Copy steps of other flows after the selected step."""
+        if self.draft is None or not choices:
+            return
+        records = self._step_images()
+        private = {
+            ref
+            for ref, record in records.items()
+            if not record.key and is_builder_template(record.category, record.name)
+        }
+        copies: list[VisualStep] = []
+        images: dict[str, bytes] = {}
+        try:
+            for choice in choices:
+                step, names = copy_step(
+                    choice.step,
+                    choice.flow_id,
+                    self.draft.flow_id,
+                    next_number(self.draft, len(copies)),
+                    private,
+                )
+                copies.append(step)
+                for new, old in names.items():
+                    images[new] = records[old].path.read_bytes()
+                used = template_refs(step_data(self.draft.flow_id, step))
+                if used - records.keys() - images.keys():
+                    raise ValueError("An image of these steps is missing.")
+        except (OSError, ValueError) as exc:
+            self._error(f"Not added: {exc}")
+            return
+        resolution = next((c.resolution for c in choices if c.uses_screen), None)
+        if resolution is not None and not self._has_screen_steps():
+            self.draft.resolution = resolution
+            if self.image is None:
+                self.set_target_resolution(resolution)
+        selected = self._selected()
+        at = selected + 1 if selected >= 0 else len(self.draft.items)
+        self.draft.items[at:at] = copies
+        self.pending_images.update(images)
+        self.dirty = True
+        self._render_steps(at + len(copies) - 1)
+        count = len(copies)
+        self._done(
+            f"{count} {'step' if count == 1 else 'steps'} added. Save to keep "
+            f"{'it' if count == 1 else 'them'}."
+        )
+
     def update_step(self) -> None:
         index = self._selected()
         if self.draft is None or not 0 <= index < len(self.draft.items):
@@ -2440,10 +2577,9 @@ class FlowBuilderPage(QWidget):
         except ValueError as exc:
             notify(self, str(exc), "warning", status=self.status)
             return
-        prefix = f"{self.draft.flow_id}__s{current.number:02d}_"
-        self.pending_images = {
-            k: v for k, v in self.pending_images.items() if not k.startswith(prefix)
-        }
+        for role in ("target", "check", "next"):
+            name = template_name(self.draft.flow_id, current.number, role)
+            self.pending_images.pop(name, None)
         self.pending_images.update(images)
         self.draft.items[index] = step
         self.draft.resolution = resolution
