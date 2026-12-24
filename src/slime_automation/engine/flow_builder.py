@@ -56,6 +56,7 @@ class FlowDraft:
     name: str
     timeout: float = 600.0
     items: list[VisualStep | LockedStep] = field(default_factory=list)
+    resolution: tuple[int, int] | None = None
 
 
 def template_name(flow_id: str, number: int, role: Role) -> str:
@@ -192,6 +193,8 @@ def to_workflow_data(draft: FlowDraft) -> dict:
         "timeout": float(draft.timeout),
         "steps": steps,
     }
+    if draft.resolution is not None:
+        data["resolution"] = list(draft.resolution)
     try:
         Workflow.model_validate(data)
     except ValidationError as exc:
@@ -298,6 +301,7 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
         name=workflow.name,
         timeout=workflow.timeout,
         items=items,
+        resolution=tuple(workflow.resolution) if workflow.resolution else None,
     )
 
 

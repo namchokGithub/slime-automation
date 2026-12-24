@@ -775,6 +775,9 @@ class FlowBuilderPage(QWidget):
         if index >= 0:
             self.flow_select.setCurrentIndex(index)
         self._render_steps()
+        if self.draft.resolution is not None:
+            self.set_target_resolution(self.draft.resolution)
+        unchecked = self.draft.resolution is None and self._has_screen_steps()
         locked = sum(isinstance(i, LockedStep) for i in self.draft.items)
         notify(
             self,
@@ -783,8 +786,14 @@ class FlowBuilderPage(QWidget):
                 f" {locked} step(s) not made here are kept as they are."
                 if locked
                 else ""
+            )
+            + (
+                " This flow has no recorded resolution, so runs cannot detect a "
+                "changed device screen. Redraw a step and save to record it."
+                if unchecked
+                else ""
             ),
-            "success",
+            "warning" if unchecked else "success",
             status=self.status,
         )
 
@@ -1227,14 +1236,35 @@ class FlowBuilderPage(QWidget):
             crops["next"] = crop_or_keep("next")
         return step, {names[role]: data for role, data in crops.items()}
 
+    def _has_screen_steps(self) -> bool:
+        return any(
+            isinstance(item, LockedStep) or item.kind != "wait"
+            for item in self.draft.items
+        )
+
+    def _drawn_resolution(self) -> tuple[int, int] | None:
+        """The flow's resolution once the drawn boxes are added to it."""
+        current = self.draft.resolution
+        if self.image is None or not self.boxes:
+            return current
+        size = (self.image.shape[1], self.image.shape[0])
+        if current not in (None, size) and self._has_screen_steps():
+            raise ValueError(
+                f"This flow uses {current[0]} × {current[1]}, but the screenshot is "
+                f"{size[0]} × {size[1]}. Create a new flow for the other resolution."
+            )
+        return size
+
     def add_step(self) -> None:
         try:
             number = next_number(self.draft) if self.draft else 0
             step, images = self._build_step(number)
+            resolution = self._drawn_resolution()
         except ValueError as exc:
             notify(self, str(exc), "warning", status=self.status)
             return
         self.draft.items.append(step)
+        self.draft.resolution = resolution
         self.pending_images.update(images)
         self.dirty = True
         self._clear_boxes()
@@ -1274,6 +1304,7 @@ class FlowBuilderPage(QWidget):
             return
         try:
             step, images = self._build_step(current.number, existing=current)
+            resolution = self._drawn_resolution()
         except ValueError as exc:
             notify(self, str(exc), "warning", status=self.status)
             return
@@ -1283,6 +1314,7 @@ class FlowBuilderPage(QWidget):
         }
         self.pending_images.update(images)
         self.draft.items[index] = step
+        self.draft.resolution = resolution
         self.dirty = True
         self._clear_boxes()
         self._render_steps(index)
@@ -1597,6 +1629,9 @@ class FlowBuilderPage(QWidget):
                     "name": "Test step",
                     "timeout": float(self.draft.timeout),
                     "steps": step_data(self.draft.flow_id, item),
+                    "resolution": (
+                        list(self.draft.resolution) if self.draft.resolution else None
+                    ),
                 }
             )
         except ValueError as exc:

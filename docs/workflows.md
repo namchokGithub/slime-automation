@@ -4,6 +4,8 @@ The engine is also available through the GUI: Workflows creates and edits defini
 
 `Workflow.model_validate_json()` validates JSON, and `Workflow.model_json_schema()` generates its schema; `workflow.schema.json` is the corresponding snapshot. Step IDs are unique within each workflow. Templates and workflows are referenced by IDs, which must be supplied in explicit mappings by the caller. Input actions require `expected_state` (a template ID); optional `expected_next` is checked after actual input. `tap_template` also requires a target template. A missing state, target, disconnection, timeout, recursion, or execution limit stops the run. Coordinate actions are bounds-checked by the ADB adapter.
 
+An optional workflow `resolution` `[width, height]` records the screen size that the steps were made for. Before the first step, the runner compares it with the size of a device screenshot, and does the same for every sub-workflow the run can reach. A difference stops both live and dry runs with no input sent. A workflow without `resolution` runs without this check.
+
 Supported actions: `tap`, `tap_template`, `swipe`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. Loops and nesting are bounded by `count` and the root workflow `max_steps` and `timeout`. Condition steps contain `then` and `otherwise` lists. `wait_for` supports bounded `retry_limit`; retries only repeat detection, never an input action. Optional ROI `[x, y, width, height]` is in screenshot pixels. A `stop` step raises `WorkflowStopped`.
 
 A small example (template IDs must be supplied by the caller):
@@ -46,6 +48,6 @@ An optional next-screen image becomes `expected_next`. An optional step name is 
 
 Drag steps in the list, or use **Up** and **Down**, to reorder them. **Update selected step** replaces only the images you redraw and keeps the others. Zoom the screenshot with the zoom buttons or Ctrl and the mouse wheel.
 
-Loaded images are normalized in memory to the device resolution entered or fetched with **Use device size** (remembered as `target_resolution` in `preferences.json`). Captures from the device are already native. JPG input is accepted but may match less reliably.
+Loaded images are normalized in memory to the device resolution entered or fetched with **Use device size** (remembered as `target_resolution` in `preferences.json`). Captures from the device are already native. The first box you add to a flow records that resolution in the flow, and the flow then rejects boxes from screenshots of another size. Opening a flow restores its resolution as the target size. A flow saved before this check existed shows a warning when opened. Redraw one of its steps and save to record the resolution. JPG input is accepted but may match less reliably.
 
 **Test selected step** runs only that step's generated steps, including the branch that matches for a condition; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Run flow** saves first, then uses the Dashboard preflight. Both send real input after a confirmation shown once per device per session. While a Flow Builder run is active, editing, Devices, and the Dashboard Start button are disabled.

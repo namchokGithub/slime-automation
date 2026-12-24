@@ -430,3 +430,51 @@ def test_condition_step_add_save_reload_and_edit(page):
     assert page.step_name.text() == ""
     assert page.boxes == {}
     assert page.step_preview_box.isHidden()
+
+
+def test_saved_flow_records_screenshot_resolution(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    assert page.save() is True
+    path = page.entry_path
+    assert page.workflows.read(path).resolution == [1280, 720]
+    page.set_target_resolution((1920, 1080))
+    page.open_flow(path)
+    assert page.target_resolution() == (1280, 720)
+    page.add_wait(1.0)
+    assert page.save() is True
+    assert page.workflows.read(path).resolution == [1280, 720]
+
+
+def test_flow_rejects_a_step_from_another_resolution(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    page.load_capture(png(1920, 1080))
+    add_image_step(page)
+    assert len(page.draft.items) == 1
+    assert page.draft.resolution == (1280, 720)
+    assert "1280 × 720" in page.status.text()
+
+
+def test_flow_without_image_steps_can_change_resolution(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    page.delete_step(0)
+    page.add_wait(1.0)
+    page.load_capture(png(1920, 1080))
+    add_image_step(page)
+    assert len(page.draft.items) == 2
+    assert page.draft.resolution == (1920, 1080)
+
+
+def test_opening_flow_without_resolution_warns(page):
+    page.load_image_bytes(png(1280, 720))
+    page.new_flow("daily", "Daily")
+    add_image_step(page)
+    page.draft.resolution = None
+    assert page.save() is True
+    page.open_flow(page.entry_path)
+    assert "no recorded resolution" in page.status.text()

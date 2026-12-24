@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
 Seconds = Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)]
 Coordinate = Annotated[int, Field(ge=0, le=100000)]
+Pixels = Annotated[int, Field(ge=1, le=100000)]
 
 
 class Step(BaseModel):
@@ -117,6 +118,12 @@ class Workflow(BaseModel):
     steps: list[WorkflowStep] = Field(min_length=1, max_length=100)
     max_steps: int = Field(default=1000, ge=1, le=10000)
     timeout: Seconds = 600
+    resolution: list[Pixels] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=2,
+        description="Screen width and height the steps were made for.",
+    )
 
     @model_validator(mode="after")
     def unique_ids(self):

@@ -38,6 +38,11 @@ class AdbVisionDevice:
         self._cache[path] = (mtime, image)
         return image
 
+    def screen_size(self, serial: str) -> tuple[int, int]:
+        """Size of a real capture, so it follows the current screen orientation."""
+        height, width = decode_png(self.adb.screenshot(serial)).shape[:2]
+        return width, height
+
     def capture_diagnostic(self, serial: str) -> bytes:
         return self.adb.screenshot(serial)
 

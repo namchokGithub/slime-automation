@@ -44,9 +44,13 @@ class Adapter:
         self.missing = set(missing)
         self.delay = delay
         self.templates = {}
+        self.size = (1280, 720)
 
     def is_connected(self, serial):
         return True
+
+    def screen_size(self, serial):
+        return self.size
 
     def detect(self, serial, template, threshold, roi=None):
         if self.delay:
@@ -239,3 +243,16 @@ def test_failed_run_notifies_error(setup):
     page.run_flow()
     finish(app, page)
     assert host.bars()[0].level == "error"
+
+
+@pytest.mark.parametrize("start", ["run_flow", "test_step"])
+def test_changed_device_resolution_sends_no_taps(setup, start):
+    app, page, adapter, _ = setup
+    add_steps(page, 1)
+    adapter.size = (1920, 1080)
+    page.run_flow() if start == "run_flow" else page.test_step(0)
+    finish(app, page)
+    assert adapter.taps == []
+    assert page.last_outcome == "failed"
+    assert "1280 × 720" in page.status.text()
+    assert "1920 × 1080" in page.status.text()

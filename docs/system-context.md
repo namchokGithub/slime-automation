@@ -68,6 +68,7 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 
 ### Flow Builder limits
 
+- Flows saved without a recorded `resolution` run unchecked. With multiscale search on, a coordinate step in such a flow can match its screen on a changed device resolution and tap the wrong position.
 - A condition checks the screen once. A slow transition can select the Else branch.
 - **Test selected step** does not load sub-workflows. A condition whose branch contains `run_workflow` fails in a test, but **Run flow** can run it.
 

@@ -56,6 +56,7 @@ class DeviceAdapter(Protocol):
         self, serial: str, x1: int, y1: int, x2: int, y2: int, duration: int
     ) -> None: ...
     def is_connected(self, serial: str) -> bool: ...
+    def screen_size(self, serial: str) -> tuple[int, int]: ...
 
 
 class WorkflowRunner:
@@ -123,10 +124,12 @@ class WorkflowRunner:
                 )
         self._check(serial, deadline)
 
-    def _resolve(self, workflow: Workflow, active: set[str]) -> None:
+    def _resolve(self, workflow: Workflow, active: set[str]) -> dict[str, Workflow]:
+        """Return the workflow and every workflow it can call, keyed by ID."""
         if workflow.id in active:
             raise WorkflowError("Recursive workflow reference is not allowed.")
         active = active | {workflow.id}
+        reachable = {workflow.id: workflow}
 
         def walk(steps):
             for step in steps:
@@ -134,7 +137,7 @@ class WorkflowRunner:
                     child = self.workflows.get(step.workflow)
                     if child is None or child.id != step.workflow:
                         raise WorkflowError(f"Workflow not found: {step.workflow}")
-                    self._resolve(child, active)
+                    reachable.update(self._resolve(child, active))
                 elif isinstance(step, Loop):
                     walk(step.steps)
                 elif isinstance(step, Condition):
@@ -142,6 +145,27 @@ class WorkflowRunner:
                     walk(step.otherwise)
 
         walk(workflow.steps)
+        return reachable
+
+    def _check_resolution(
+        self, workflows: Mapping[str, Workflow], serial: str, deadline: float
+    ) -> None:
+        made_for = {
+            key: tuple(value.resolution)
+            for key, value in workflows.items()
+            if value.resolution is not None
+        }
+        if not made_for:
+            return
+        self._check(serial, deadline)
+        width, height = self.device.screen_size(serial)
+        for key, size in made_for.items():
+            if size != (width, height):
+                raise WorkflowError(
+                    f"Workflow {key} was made for {size[0]} × {size[1]}, but the "
+                    f"device screen is {width} × {height}. Restore the device "
+                    "resolution or build the workflow again for this one."
+                )
 
     def run(self, workflow: Workflow, serial: str, *, dry_run: bool) -> None:
         if not isinstance(workflow, Workflow):
@@ -176,16 +200,18 @@ class WorkflowRunner:
                 }
             except (TypeError, ValueError, AttributeError) as exc:
                 raise WorkflowError("Invalid workflow definition.") from exc
-            self._resolve(workflow, set())
+            reachable = self._resolve(workflow, set())
             with DeviceLocks().acquire(serial):
                 self.count = 0
                 self.last_diagnostic = None
+                deadline = time.monotonic() + workflow.timeout
                 try:
+                    self._check_resolution(reachable, serial, deadline)
                     self._execute(
                         workflow.steps,
                         serial,
                         dry_run,
-                        time.monotonic() + workflow.timeout,
+                        deadline,
                         workflow.max_steps,
                     )
                 except WorkflowStopped:
