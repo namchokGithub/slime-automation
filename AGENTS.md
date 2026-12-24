@@ -14,18 +14,24 @@ Shared instructions for AI coding agents working in this repository, regardless 
 ## Project Summary
 
 - **Project:** Slime Automation
-- **Purpose:** A planned local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
-- **Current state:** Desktop app with ADB device management, templates, workflow editing, Teach Mode, a dry-run Dashboard, Flow Builder (build flows from screenshots and run them live on the selected device), Logs, Settings, and a workflow engine API. No playable game workflow is bundled or verified.
+- **Purpose:** A local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
+- **Current state:** Desktop app with ADB device management, templates, workflow editing, Teach Mode, a dry-run Dashboard, a read-only Retry check, Flow Builder (build flows with waits and if/else conditions from screenshots, then run them live on the selected device), Logs, Settings, and a workflow engine API. The UI uses a frameless Fluent style with dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
 - **Requirements and roadmap:** `Overview.md`.
-- **Phase 0–1 plan:** `docs/superpowers/plans/2026-11-29-phase-0-1.md`.
+- **Current behavior:** `docs/architecture.md`, `docs/workflows.md` (engine and Flow Builder), and `DESIGN.md` (UI).
+- **Improvement candidates:** `docs/system-context.md`.
+- **Historical plans and specs:** `docs/superpowers/`.
 
-## Planned Tech Stack
+## Tech Stack
 
-The following are requirements in `Overview.md`, not verified installed project dependencies: Python 3.15, PySide6 (Qt Widgets and QSS), OpenCV, NumPy, ADB, Pydantic, JSON, uv, Pytest, and Ruff. PySide6 Essentials, OpenCV, NumPy, Pydantic, Pytest, and Ruff are configured in the project. PyInstaller is planned for a later distribution phase. Target Windows 11 and BlueStacks 5.
+- **Configured in `pyproject.toml`:** Python 3.15, PySide6 Essentials (Qt Widgets and QSS), OpenCV headless, NumPy, and Pydantic. Development tools are Pytest and Ruff. `uv` manages the environment and `uv.lock`.
+- **External prerequisites:** ADB and BlueStacks 5 on Windows 11. The experimental retry-count reader also needs Windows OCR with English support.
+- **Planned, not configured:** PyInstaller, for a later distribution phase.
 
 ## Commands
 
-Run the app with `.venv\Scripts\python.exe -m slime_automation`, tests with `.venv\Scripts\python.exe -m pytest -q`, and lint with `.venv\Scripts\ruff.exe check .` on Windows after syncing dependencies.
+Run the app with `.venv\Scripts\python.exe -m slime_automation`, tests with `.venv\Scripts\python.exe -m pytest -q`, and lint with `.venv\Scripts\ruff.exe check .` on Windows after syncing dependencies with `uv sync`.
+
+On macOS, use `uv run python -m slime_automation`, `QT_QPA_PLATFORM=offscreen uv run pytest -q`, and `uv run ruff check .`. macOS is a development environment only. Verify window behavior, OCR, and real device input on Windows.
 
 - Use existing project scripts, tooling, package manager, and lockfile conventions.
 - Respect project-specific testing and command restrictions.
@@ -36,17 +42,27 @@ Run the app with `.venv\Scripts\python.exe -m slime_automation`, tests with `.ve
 ```text
 slime-automation/
   AGENTS.md    # Shared agent instructions
+  DESIGN.md    # UI design context
   Overview.md  # Requirements, target architecture, and roadmap
-  README.md    # Project overview
+  README.md    # Setup, usage, and limitations
   LICENSE      # License
   .gitignore   # Ignored files
   pyproject.toml, uv.lock  # Dependencies and project configuration
-  src/slime_automation/    # Desktop application shell
+  src/assets/images/       # Logo and application icons
+  src/slime_automation/
+    app.py                 # Entry point and logging setup
+    adb/                   # ADB client
+    engine/                # Workflow models, runner, device adapter, Flow Builder conversion
+    storage/               # Template, workflow, and flow stores
+    vision/                # Template matching, image resizing, retry-count OCR
+    ui/                    # Main window, pages, dialogs, widgets, and themes
   tests/                   # Local tests
-  docs/                    # Plan and architecture notes
+  workflows/               # Bundled detection-only observations
+  docs/                    # Architecture, workflow format, schema, plans, and specs
+  .slime-automation/       # Local runtime data, ignored by Git
 ```
 
-The remaining application directories in `Overview.md` are proposed, not yet implemented. Create directories only as needed.
+The other directories in `Overview.md` (`actions/`, `models/`, `config/`, `workers/`, `recorder/`, and the top-level `assets/`) are proposed, not implemented. Create directories only as needed.
 
 ## Architecture Rules
 

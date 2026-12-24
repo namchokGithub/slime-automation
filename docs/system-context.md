@@ -1,6 +1,6 @@
 # System context for improvements
 
-Reviewed on 2026-12-03 against commit `7cafa09`. This is a source and documentation snapshot, not a certification of runtime behavior or real-game reliability. Recommendations below are proposed work, not implemented features or an approved implementation plan.
+First reviewed on 2026-12-03 against commit `7cafa09`, and updated on 2026-12-24 against commit `8aa61a8`. This is a source and documentation snapshot, not a certification of runtime behavior or real-game reliability. Recommendations below are proposed work, not implemented features or an approved implementation plan.
 
 ## Product and current boundary
 
@@ -12,7 +12,7 @@ The repository implements tools for preparing, editing, and observing workflows.
 
 | Area | Current implementation | Primary source |
 | --- | --- | --- |
-| Application | PySide6 Widgets, navigation, dark/light themes, structured logging | `src/slime_automation/app.py`, `src/slime_automation/ui/main_window.py` |
+| Application | PySide6 Widgets, frameless Fluent window, dark/light themes, InfoBar notifications, structured logging | `src/slime_automation/app.py`, `src/slime_automation/ui/main_window.py`, `src/slime_automation/ui/widgets/` |
 | Devices | ADB discovery, connection, device information, screenshots, explicit device targeting, subprocess timeouts | `src/slime_automation/adb/client.py`, `src/slime_automation/ui/pages/devices.py` |
 | Vision | PNG loading, normalized template matching, ROI, optional multiscale search, match scores and coordinates | `src/slime_automation/vision/matching.py` |
 | Templates | Import, crop, edit, save, compare, and delete local templates | `src/slime_automation/storage/templates.py`, `src/slime_automation/ui/pages/vision.py` |
@@ -21,7 +21,8 @@ The repository implements tools for preparing, editing, and observing workflows.
 | Dashboard | Dry-run preflight, progress, detection events, controls, failure-image preview | `src/slime_automation/engine/dryrun.py`, `src/slime_automation/ui/pages/dashboard.py` |
 | Teach Mode | Build template-based detect, wait-for, and guarded tap-template steps | `src/slime_automation/engine/teach.py`, `src/slime_automation/ui/pages/teach.py` |
 | Retry observation | Classify available, exhausted, ambiguous, or unknown using one captured frame; no input | `src/slime_automation/engine/retry_observe.py`, `src/slime_automation/engine/retry_state.py` |
-| Flow Builder | Screenshot normalization, box-to-step conversion, flow save, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/ui/pages/flow_builder.py` |
+| Retry comparison | Compare two retry templates across screenshots; experimental attempt count through Windows OCR | `src/slime_automation/vision/retry_comparison.py`, `src/slime_automation/vision/retry_count.py` |
+| Flow Builder | Screenshot normalization, box-to-step conversion, waits, if/else conditions, reordering, flow save, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/ui/pages/flow_builder.py` |
 | Predator observations | Nine detection-only screen observations with a CLI entry point | `src/slime_automation/engine/observe.py`, `workflows/predator_observe/` |
 
 Supported workflow actions are `tap`, `tap_template`, `swipe`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. See [workflows.md](workflows.md) and [predator-observe.md](predator-observe.md) for behavior and limitations.
@@ -32,23 +33,20 @@ Supported workflow actions are `tap`, `tap_template`, `swipe`, `wait`, `wait_for
 - `adb/`, `vision/`, `storage/`, and `ui/` provide separate infrastructure and presentation responsibilities. GUI device and detection work uses background workers and signals.
 - Local settings, templates, workflows, and diagnostic screenshots live under `.slime-automation/` relative to the working directory and are ignored by Git. Launching from a different directory can select a different data location.
 - `DeviceLocks` prevents concurrent engine ownership of the same serial within one process. It does not coordinate with external processes.
-- Cancellation is cooperative. An active ADB command may continue until completion or timeout. Matching cancellation depends on the caller supplying the supported callback; the engine adapter currently does not supply it.
+- Cancellation is cooperative. An active ADB command may continue until completion or timeout. The runner supplies a cancellation callback to the engine adapter, which matching checks between scales.
 - Logs are bounded and held in memory, with manual export. Diagnostic screenshots saved on failure remain on disk until manually removed.
 
 ## Runtime requirements and inspection limits
 
 `pyproject.toml` requires Python `>=3.15,<3.16`. Runtime dependencies are NumPy, OpenCV headless, Pydantic, and PySide6 Essentials; development tools are Pytest and Ruff. `uv.lock` records resolved versions. These declarations do not establish that the dependencies are installed on a particular machine. ADB and BlueStacks are external prerequisites; PyInstaller remains planned.
 
-The inspected macOS environment exposed Python 3.13.3. No project `.venv` was found, and `uv`, `adb`, `ruff`, and `pytest` were not found on PATH. The inspected interpreter lacked PySide6, OpenCV, Pydantic, Pytest, and Ruff. No dependencies were installed during this review.
+Checks run on macOS with Python 3.15.2 on 2026-12-24:
 
-Read-only checks performed:
+- `uv run ruff check .` passed.
+- `QT_QPA_PLATFORM=offscreen uv run pytest -q` passed all 262 tests.
+- `docs/workflow.schema.json` matched the schema generated by `Workflow.model_json_schema()`.
 
-- Parsed all 10 repository workflow/schema JSON files successfully.
-- Parsed `pyproject.toml` and `uv.lock` successfully.
-- Python 3.13 parsed 60 of 62 Python files under `src/` and `tests/`. It rejected the unparenthesized multiple-exception syntax in `ui/pages/devices.py:128` and `ui/pages/settings.py:40`. This older-interpreter result does not establish a defect under the required Python 3.15 runtime.
-- Application startup, automated tests, Ruff checks, packaging, ADB operations, and real-game behavior were not verified.
-
-Existing tests cover ADB mocks, vision, models, execution, stores, UI pages, diagnostics, and retry behavior. Their presence is not evidence that they currently pass. Use targeted local checks in a compatible environment; do not substitute this snapshot for test results.
+These checks use fake devices. ADB was not installed on that machine. The Windows window behavior, Windows OCR, packaging, real ADB operations, and real-game behavior were not verified.
 
 ## Gaps and improvement candidates
 
@@ -64,18 +62,23 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 
 ### Detection cost and frame consistency
 
-`AdbVisionDevice.detect()` captures a screenshot and loads the template for each detection. Multiscale matching considers 50% through 200% in 2% increments, up to 76 candidate scales before size filtering. Measure capture, decode, load, and matching time before choosing an optimization.
+`AdbVisionDevice.detect()` captures a screenshot for each detection. The adapter caches decoded templates, and matching tries the original size first and stops at the first size that meets the threshold. An image that is not on screen still costs the full search of up to 76 sizes, from 50% through 200% in 2% increments. Measure capture, decode, and matching time before choosing another optimization.
 
-Required-state and tap-target checks currently use separate detection calls and therefore separate screenshots. If future live execution needs both checks to describe one moment, evaluate shared-frame detection and freshness requirements. The read-only Retry check already compares all required markers on one frame. No timing or frame-consistency failure was reproduced in this review.
+`tap_template` checks its required screen and tap target on one frame. A preceding `wait_for` and the `expected_next` check use separate frames. The screen can still change between the capture and the tap.
+
+### Flow Builder limits
+
+- A condition checks the screen once. A slow transition can select the Else branch.
+- **Test selected step** does not load sub-workflows. A condition whose branch contains `run_workflow` fails in a test, but **Run flow** can run it.
 
 ### Documentation drift
 
-The README opening still says automation is not implemented, while later sections describe the engine and GUI dry runs. The architecture document also contains older statements about unavailable GUI workflow execution alongside descriptions of Dashboard execution. AGENTS.md omits newer Teach and Retry tools in its summary, and the Phase 0–1 plan is historical rather than a current completion record. Reconcile these descriptions in a separately approved documentation change; preserve all existing project policies.
+The second half of `README.md`, after its Documentation section, repeats longer instructions that commit `4fce641` had removed and merge `e02a2df` restored. Decide whether to remove it or move it into `docs/`.
 
 ## Suggested next sequence
 
-1. Establish a compatible Python 3.15 environment and record targeted test/lint results for the components being improved.
-2. Align current-state documentation around engine live capability, GUI dry-run limits, and unverified game workflows.
+1. Run the app on Windows 11 with BlueStacks and record the results for the window, device, and Flow Builder features.
+2. Resolve the Flow Builder limits and the repeated README section above.
 3. Collect labeled Predator screenshots, including negative examples, and evaluate marker thresholds and cross-matches.
 4. Verify individual screen transitions and stopping rules before assembling a complete Predator workflow.
 5. Profile detection and cancellation latency; optimize only measured bottlenecks while preserving state freshness.
