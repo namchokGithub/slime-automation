@@ -109,7 +109,7 @@ from slime_automation.ui.pages.settings import (
     read_target_resolution,
     write_target_resolution,
 )
-from slime_automation.ui.widgets.notifications import notify, strip_paths
+from slime_automation.ui.widgets.notifications import Level, notify, strip_paths
 from slime_automation.vision.matching import MatchError
 from slime_automation.vision.resize import (
     crop,
@@ -1135,76 +1135,103 @@ class FlowBuilderPage(QWidget):
         self._done(f"Deleted '{name}'.")
 
     def _ask_import(self) -> None:
+        source = self.ask_import_path(self)
+        if source is not None:
+            self.import_flow(source)
+
+    @staticmethod
+    def ask_import_path(parent: QWidget) -> Path | None:
         name, _ = QFileDialog.getOpenFileName(
-            self, "Import flow", "", "Flows (*.zip *.json)"
+            parent, "Import flow", "", "Flows (*.zip *.json)"
         )
-        if name:
-            self.import_flow(Path(name))
+        return Path(name) if name else None
 
     def import_flow(self, source: Path) -> None:
-        """Import a ZIP with its images, or a workflow JSON file without them."""
-        level = "success"
+        """Import a flow and open it."""
         try:
-            if source.suffix.casefold() == ".json":
-                entry = self.workflows.import_file(source)
-                message = f"Imported '{entry.workflow.id}'."
-                try:
-                    prepare_dry_run(
-                        entry.workflow, self._flows_by_id(), self.templates.list()
-                    )
-                except (DryRunError, OSError) as exc:
-                    level = "warning"
-                    message += f" It cannot run yet: {exc}"
-            else:
-                result = import_bundle(
-                    source, self.workflows, self.templates, self.library.screens
-                )
-                entry = result.entry
-                message = (
-                    f"'{entry.workflow.id}' is already here. Nothing was changed."
-                    if result.already_here
-                    else f"Imported '{entry.workflow.id}' with its images."
-                )
+            entry, message, level = self.add_flow_file(source)
         except (BundleError, WorkflowStoreError, OSError) as exc:
             self._error(f"Not imported: {exc}")
             return
+        self.open_flow(entry.path)
+        notify(self, message, level, status=self.status)
+
+    def add_flow_file(self, source: Path) -> tuple[WorkflowEntry, str, Level]:
+        """Import a ZIP with its images, or a workflow JSON file without them.
+
+        The open flow stays as it is. Returns the entry with a message and its level.
+        """
+        level: Level = "success"
+        if source.suffix.casefold() == ".json":
+            entry = self.workflows.import_file(source)
+            message = f"Imported '{entry.workflow.id}'."
+            try:
+                prepare_dry_run(
+                    entry.workflow, self._flows_by_id(), self.templates.list()
+                )
+            except (DryRunError, OSError) as exc:
+                level = "warning"
+                message += f" It cannot run yet: {exc}"
+        else:
+            result = import_bundle(
+                source, self.workflows, self.templates, self.library.screens
+            )
+            entry = result.entry
+            message = (
+                f"'{entry.workflow.id}' is already here. Nothing was changed."
+                if result.already_here
+                else f"Imported '{entry.workflow.id}' with its images."
+            )
         self._refresh_screens()
         self._refresh_buttons()
         self.refresh()
-        self.open_flow(entry.path)
-        notify(self, message, level, status=self.status)
+        return entry, message, level
 
     def _ask_export(self) -> None:
         if not self._flow_is_saved():
             return
+        path = self.ask_export_path(self, self.draft.flow_id)
+        if path is not None:
+            self.export_flow(path)
+
+    @staticmethod
+    def ask_export_path(parent: QWidget, flow_id: str) -> Path | None:
         name, _ = QFileDialog.getSaveFileName(
-            self, "Export flow", f"{self.draft.flow_id}.zip", "Flows (*.zip)"
+            parent, "Export flow", f"{flow_id}.zip", "Flows (*.zip)"
         )
         if not name:
-            return
+            return None
         path = Path(name)
         if path.suffix.casefold() != ".zip":
             path = path.with_name(f"{path.name}.zip")
             if path.exists():  # the file dialog did not ask about this name
-                self._warn(f"{path.name} already exists. Choose another name.")
-                return
-        self.export_flow(path)
+                notify(
+                    parent,
+                    f"{path.name} already exists. Choose another name.",
+                    "warning",
+                )
+                return None
+        return path
 
     def export_flow(self, destination: Path) -> None:
         if not self._flow_is_saved():
             return
         try:
-            export_bundle(
-                self.workflows.read(self.entry_path),
-                destination,
-                self.workflows,
-                self.templates,
-                self.library.screens,
-            )
+            self.export_saved_flow(self.entry_path, destination)
         except (BundleError, WorkflowStoreError) as exc:
             self._error(f"Not exported: {exc}")
             return
         self._done(f"Exported '{self.draft.flow_id}' with its images.")
+
+    def export_saved_flow(self, path: Path, destination: Path) -> None:
+        """Export a flow file as it was last saved."""
+        export_bundle(
+            self.workflows.read(path),
+            destination,
+            self.workflows,
+            self.templates,
+            self.library.screens,
+        )
 
     def _edit_json(self) -> None:
         if not self._flow_is_saved():

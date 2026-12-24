@@ -60,6 +60,8 @@ A **Run Flow** step runs another saved flow, so one flow can combine several. Th
 - **Import** accepts that ZIP file, or a workflow JSON file without images. An import never changes local data. Anything that is already here and identical is reused. A flow, Screen, or image that differs from the local one is added as a numbered copy, such as `daily_2`, and the imported flow uses the copy. If an import fails, everything it added is removed.
 - **Edit JSON** changes any field except the flow ID.
 
+Run also has **Import** and **Export** under its flow list. There, **Export** writes the selected flow as it was last saved, and **Import** selects the new flow without opening it in Build Flow.
+
 ### Screens and Buttons
 
 A Screen is a saved device screenshot. A Button is a named area on a Screen. Any flow with the same resolution can use them.

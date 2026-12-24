@@ -158,3 +158,106 @@ def test_header_fits_at_the_minimum_size(window):
     QApplication.processEvents()
     for button in (*window.navigation.buttons(), window.connection_button):
         assert button.width() >= button.sizeHint().width(), button.text()
+
+
+# ----- Export and Import on Run -------------------------------------------------
+
+
+def other_window(tmp_path, monkeypatch):
+    folder = tmp_path / "other"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    window = MainWindow()
+    window.show()
+    QApplication.processEvents()
+    return window
+
+
+def pick_file(monkeypatch, method, path):
+    from PySide6.QtWidgets import QFileDialog
+
+    monkeypatch.setattr(QFileDialog, method, lambda *_args: (str(path), ""))
+
+
+def last_notification(window):
+    return window.notifications.bars()[0]
+
+
+def test_run_exports_the_selected_flow_and_imports_it_elsewhere(
+    window, tmp_path, monkeypatch
+):
+    window._navigate("Build Flow")
+    save_flow(window)
+    window.flow_builder_page.new_flow("weekly", "Weekly")
+    window.flow_builder_page.add_wait(1)
+    window.flow_builder_page.save()
+    window._navigate("Run")
+    run = window.run_page
+    run.flows.setCurrentRow(0)
+    assert run.flows.currentItem().text() == "Daily"
+    pick_file(monkeypatch, "getSaveFileName", tmp_path / "daily")
+    run.export_button.click()
+    assert (tmp_path / "daily.zip").is_file()
+    assert last_notification(window).level == "success"
+    # The flow open in Build Flow is another one and stays open.
+    assert window.flow_builder_page.draft.flow_id == "weekly"
+
+    other = other_window(tmp_path, monkeypatch)
+    builder = other.flow_builder_page
+    builder.new_flow("mine", "Mine")
+    builder.add_wait(1)
+    pick_file(monkeypatch, "getOpenFileName", tmp_path / "daily.zip")
+    other.run_page.import_button.click()
+    assert other.run_page.flows.currentItem().text() == "Daily"
+    assert builder.templates.list()
+    # An unsaved flow in Build Flow is neither replaced nor saved.
+    assert builder.draft.flow_id == "mine"
+    assert builder.dirty
+    assert builder.flow_select.findText("Daily", Qt.MatchFlag.MatchContains) >= 0
+    other.close()
+
+
+def test_run_export_says_when_open_changes_are_left_out(window, tmp_path, monkeypatch):
+    window._navigate("Build Flow")
+    save_flow(window)
+    builder = window.flow_builder_page
+    builder.add_wait(3)
+    window._navigate("Run")
+    pick_file(monkeypatch, "getSaveFileName", tmp_path / "daily.zip")
+    window.run_page.export_button.click()
+    assert (tmp_path / "daily.zip").is_file()
+    assert last_notification(window).level == "warning"
+    assert "Unsaved changes" in last_notification(window).text
+    assert builder.dirty
+
+
+def test_run_import_reports_a_bad_file_and_keeps_the_run_result(
+    window, tmp_path, monkeypatch
+):
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    before = window.run_page.activity.text()
+    pick_file(monkeypatch, "getOpenFileName", bad)
+    window.run_page.import_button.click()
+    assert last_notification(window).level == "error"
+    assert window.run_page.activity.text() == before
+    assert window.run_page.flows.count() == 0
+
+
+def test_run_export_and_import_are_off_when_they_cannot_work(window):
+    run = window.run_page
+    assert not run.export_button.isEnabled()  # nothing to export
+    assert run.import_button.isEnabled()
+    window._navigate("Build Flow")
+    save_flow(window)
+    window._navigate("Run")
+    assert run.export_button.isEnabled()
+    window.flow_builder_page.run_worker = SimpleNamespace(
+        workflow=run._entry().workflow, serial="game:5555"
+    )
+    run.update_controls()
+    assert not run.export_button.isEnabled()
+    assert not run.import_button.isEnabled()
+    window.flow_builder_page.run_worker = None
+    run.update_controls()
+    assert run.import_button.isEnabled()

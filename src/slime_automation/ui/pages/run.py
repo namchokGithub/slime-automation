@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from slime_automation.engine.flow_builder import from_workflow
-from slime_automation.storage.workflows import WorkflowEntry
+from slime_automation.storage.bundles import BundleError
+from slime_automation.storage.workflows import WorkflowEntry, WorkflowStoreError
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
 from slime_automation.ui.widgets.notifications import notify
 
@@ -53,6 +54,18 @@ class RunPage(QWidget):
             "Save a flow in Build Flow to run it here.", "hint"
         )
         library_box.addWidget(self.library_hint)
+        self.import_button = QPushButton("Import…")
+        self.import_button.setToolTip("Add a flow from an exported ZIP file.")
+        self.import_button.clicked.connect(self.import_flow)
+        self.export_button = QPushButton("Export…")
+        self.export_button.setToolTip(
+            "Save the selected flow and its images as a ZIP file."
+        )
+        self.export_button.clicked.connect(self.export_flow)
+        files = QHBoxLayout()
+        files.addWidget(self.import_button)
+        files.addWidget(self.export_button)
+        library_box.addLayout(files)
         layout.addWidget(library, 2)
 
         workspace = QWidget()
@@ -222,6 +235,10 @@ class RunPage(QWidget):
             else "The flow checks the expected screen before sending input."
         )
         self.flows.setEnabled(worker is None)
+        self.import_button.setEnabled(worker is None and not busy)
+        self.export_button.setEnabled(
+            entry is not None and worker is None and not busy
+        )
         self.start_button.setVisible(
             worker is None and bool(serial) and workflow is not None
         )
@@ -258,3 +275,44 @@ class RunPage(QWidget):
         entry = self._entry()
         if entry is not None:
             self.edit_requested.emit(entry.path)
+
+    # These report without the activity line, which keeps the last run result.
+
+    def import_flow(self) -> None:
+        source = self.builder.ask_import_path(self)
+        if source is None:
+            return
+        try:
+            entry, message, level = self.builder.add_flow_file(source)
+        except (BundleError, WorkflowStoreError, OSError) as exc:
+            notify(self, f"Not imported: {exc}", "error")
+            return
+        self.refresh()
+        for row in range(self.flows.count()):
+            item = self.flows.item(row)
+            if item.data(Qt.ItemDataRole.UserRole).path == entry.path:
+                self.flows.setCurrentItem(item)
+        notify(self, message, level)
+
+    def export_flow(self) -> None:
+        entry = self._entry()
+        if entry is None or entry.workflow is None:
+            return
+        flow_id = entry.workflow.id
+        destination = self.builder.ask_export_path(self, flow_id)
+        if destination is None:
+            return
+        try:
+            self.builder.export_saved_flow(entry.path, destination)
+        except (BundleError, WorkflowStoreError) as exc:
+            notify(self, f"Not exported: {exc}", "error")
+            return
+        message = f"Exported '{flow_id}' with its images."
+        if self.builder.dirty and self.builder.entry_path == entry.path:
+            notify(
+                self,
+                f"{message} Unsaved changes in Build Flow are not included.",
+                "warning",
+            )
+        else:
+            notify(self, message, "success")
