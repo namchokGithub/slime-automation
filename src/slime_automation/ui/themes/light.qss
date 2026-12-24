@@ -3,11 +3,9 @@ QWidget { background: #F3F3F3; color: #1B1B1B; font-size: 14px; }
 QToolTip { background: #FFFFFF; color: #1B1B1B; border: 1px solid #E5E5E5; border-radius: 4px; padding: 4px 8px; }
 
 /* Navigation */
-QWidget#sidebar { background: #EBEBEB; border-right: 1px solid #E0E0E0; }
 QLabel#logo { background: transparent; }
-QLabel#brand { background: transparent; color: #1B1B1B; font-size: 13px; font-weight: 600; }
-QLabel#subtitle, QLabel#sidebarNote { background: transparent; color: #5F5F5F; font-size: 11px; }
-QListWidget { background: transparent; border: none; outline: none; margin-top: 30px; }
+QLabel#brand { background: transparent; font-size: 14px; font-weight: 700; }
+QListWidget { background: transparent; border: none; outline: none; margin-top: 0; }
 QListWidget::item { color: #1B1B1B; padding: 9px 12px; border-radius: 4px; border-left: 3px solid transparent; margin: 1px 0; }
 QListWidget::item:hover { background: #E4E4E4; }
 QListWidget::item:selected { background: #E0E6EE; color: #1B1B1B; font-weight: 600; border-left: 3px solid #005FB8; }
@@ -107,3 +105,49 @@ QToolButton#infoBarClose:hover { background: #0000000F; }
 QToolButton#disclosure { background: transparent; border: none; border-radius: 4px; padding: 4px 6px; }
 QToolButton#disclosure:hover { background: #0000000F; }
 QWidget#cardSection { background: transparent; }
+
+
+/* Desktop workspace */
+QWidget#workspaceBar { background: #F8FAFE; border-bottom: 1px solid #C6D1E0; }
+QWidget#titleBar { background: #F8FAFE; }
+QPushButton#workspaceTab, QPushButton#connectionButton {
+    background: transparent; border: 1px solid transparent; padding: 5px 9px;
+    color: #41546E; font-size: 13px; font-weight: 600;
+}
+QPushButton#connectionButton { border-color: #C6D1E0; }
+QPushButton#workspaceTab:hover, QPushButton#workspaceTab:checked, QPushButton#connectionButton:hover {
+    background: #D6E7FE; border-color: #C6D1E0; color: #17253A;
+}
+QPushButton#workspaceTab:focus, QPushButton#connectionButton:focus { border-color: #235B9A; }
+QMenu { background: #EDF2F8; border: 1px solid #C6D1E0; padding: 4px; }
+QMenu::item { padding: 6px 20px 6px 10px; }
+QMenu::item:selected { background: #D6E7FE; }
+
+QWidget#runLibrary { background: #EDF2F8; border-right: 1px solid #C6D1E0; }
+QListWidget#savedFlows { padding: 0; }
+QListWidget#savedFlows::item { min-height: 26px; padding: 10px; }
+QListWidget#savedFlows:focus, QListWidget#stepList:focus { border: 1px solid #235B9A; }
+QWidget#runStageBody { background: #F3F7FC; }
+QWidget#runControls, QWidget#runControls QLabel, QWidget#runActivity QLabel,
+QWidget#runLibrary QLabel, QFrame#builderToolbar QLabel, QFrame#builderPane QLabel,
+QFrame#builderCanvas QLabel { background: transparent; }
+QLabel#runTitle { font-size: 44px; font-weight: 700; }
+QLabel#runDetails { color: #41546E; font-size: 14px; }
+QLabel#runState { background: #DCEFE5; color: #205D45; border-radius: 4px; padding: 3px 8px; font-weight: 600; }
+QWidget#runControls QLabel#runState, QWidget#runActivity QLabel#runState { background: #DCEFE5; }
+QWidget#runControls QPushButton#primaryButton, QWidget#runControls QPushButton#dangerButton { min-height: 30px; padding-left: 20px; padding-right: 20px; }
+QWidget#runActivity { background: #EDF2F8; border-top: 1px solid #C6D1E0; }
+
+QFrame#builderToolbar, QFrame#builderPane { background: #EDF2F8; }
+QFrame#builderToolbar { border-bottom: 1px solid #C6D1E0; }
+QFrame#builderCanvas { background: #F5F8FC; }
+QFrame#builderCanvas QLabel#builderEmptyScreen { background: #F3F7FC; color: #41546E; border: 1px dashed #C6D1E0; border-radius: 6px; padding: 10px; }
+QWidget#builderWorkspace QSplitter::handle { width: 3px; background: #C6D1E0; }
+QWidget#builderWorkspace QSplitter::handle:hover { background: #235B9A; }
+QWidget#builderWorkspace QListWidget#stepList { background: transparent; border-color: transparent; }
+QWidget#builderWorkspace QListWidget#stepList:focus { border-color: #235B9A; }
+QToolButton#disclosure { color: #235B9A; }
+QToolButton#disclosure:focus { border: 1px solid #235B9A; }
+
+QWidget#runControls QLabel#runState[tone="neutral"], QWidget#runActivity QLabel#runState[tone="neutral"] { background: #DFE8F7; color: #28486E; }
+QWidget#runControls QLabel#runState[tone="error"], QWidget#runActivity QLabel#runState[tone="error"] { background: #F8E1E5; color: #852C3D; }

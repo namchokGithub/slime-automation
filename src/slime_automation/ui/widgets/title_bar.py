@@ -84,8 +84,8 @@ def _icon(name: str, theme: str) -> QIcon:
 class TitleBar(QWidget):
     """Minimize/maximize/close buttons; drag the empty bar to move the window.
 
-    The sidebar already shows the logo and name, so the bar shows neither; the
-    window title is still set for the taskbar and accessibility.
+    The workspace header shows the logo and name. The window title remains
+    available to the taskbar and assistive technologies.
     """
 
     def __init__(self, window: QWidget) -> None:

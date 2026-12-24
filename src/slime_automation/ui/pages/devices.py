@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -44,6 +45,7 @@ class AdbWorker(QThread):
 
 class DevicesPage(QWidget):
     idle = Signal()
+    busy_changed = Signal(bool)
     screenshot_changed = Signal(bytes)
 
     def __init__(
@@ -58,20 +60,72 @@ class DevicesPage(QWidget):
         self.worker = None
         self.image = QPixmap()
         self.screenshot_data = b""
+        self.setObjectName("connectPage")
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         outer.addWidget(scroll)
         content = QWidget()
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 24, 24, 24)
-        title = QLabel("Device management")
+        layout.setContentsMargins(30, 24, 30, 24)
+        title = QLabel("Connect")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        layout.addWidget(QLabel("Connect to an ADB device and preview its screen."))
-        form = QFormLayout()
+        intro = QLabel("Open BlueStacks, find your device, then select it for runs.")
+        intro.setObjectName("hint")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        layout.addSpacing(12)
+
+        panels = QHBoxLayout()
+        discovery = QVBoxLayout()
+        selection = QVBoxLayout()
+        for panel, heading in (
+            (discovery, "Available devices"),
+            (selection, "Run device"),
+        ):
+            label = QLabel(heading)
+            label.setObjectName("sectionTitle")
+            panel.addWidget(label)
+        panels.addLayout(discovery, 3)
+        panels.addSpacing(24)
+        panels.addLayout(selection, 2)
+        layout.addLayout(panels)
+
+        self.device_list = QComboBox()
+        self.device_list.setAccessibleName("Select an online device")
+        self.device_list.setPlaceholderText("Select an online device…")
+        self.device_list.currentIndexChanged.connect(self.clear_preview)
+        self.device_list.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.device_list.setMinimumContentsLength(12)
+        self.buttons = []
+        for label, action in (
+            ("Find devices", self.refresh_devices),
+            ("Connect manually", self.connect_device),
+            ("Disconnect", self.disconnect_device),
+            ("Refresh info", self.refresh_info),
+            ("Capture", self.capture),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            self.buttons.append(button)
+        self.buttons[0].setObjectName("primaryButton")
+        results = QHBoxLayout()
+        results.addWidget(self.device_list, 1)
+        results.addWidget(self.buttons[0])
+        discovery.addLayout(results)
+        self.status = QLabel("Find devices to see available emulators.")
+        self.status.setObjectName("hint")
+        self.status.setWordWrap(True)
+        discovery.addWidget(self.status)
+
+        advanced = QWidget()
+        form = QFormLayout(advanced)
+        form.setContentsMargins(0, 0, 0, 0)
         self.adb_path = QLineEdit("adb")
         self.adb_path.setPlaceholderText("ADB executable path or adb on PATH")
         self.host = QLineEdit()
@@ -81,47 +135,70 @@ class DevicesPage(QWidget):
         self.port.setRange(1, 65535)
         self.port.setValue(5555)
         self._load_settings()
-        self.device_list = QComboBox()
-        self.device_list.currentIndexChanged.connect(self.clear_preview)
-        form.addRow("ADB executable", self.adb_path)
-        form.addRow("Host", self.host)
-        form.addRow("Port", self.port)
-        form.addRow("Selected device", self.device_list)
-        layout.addLayout(form)
-        buttons = QHBoxLayout()
-        self.buttons = []
-        for text, action in (
-            ("Discover", self.refresh_devices),
-            ("Connect", self.connect_device),
-            ("Disconnect", self.disconnect_device),
-            ("Refresh info", self.refresh_info),
-            ("Capture", self.capture),
-        ):
-            button = QPushButton(text)
-            button.clicked.connect(action)
-            buttons.addWidget(button)
-            self.buttons.append(button)
-        layout.addLayout(buttons)
+        form.addRow("&ADB executable", self.adb_path)
+        form.addRow("&Host", self.host)
+        form.addRow("&Port", self.port)
+        form.addRow(self.buttons[1])
+        self._add_disclosure(discovery, "Advanced connection", advanced)
+        panels.setAlignment(discovery, Qt.AlignmentFlag.AlignTop)
+
+        self.selected_label = QLabel()
+        self.selected_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.selected_label.setWordWrap(True)
+        selection.addWidget(self.selected_label)
+        actions = QHBoxLayout()
+        self.go_to_run = QPushButton("Go to Run")
+        actions.addWidget(self.go_to_run)
+        actions.addWidget(self.buttons[2])
+        actions.addStretch()
+        selection.addLayout(actions)
+        panels.setAlignment(selection, Qt.AlignmentFlag.AlignTop)
+
+        tools = QWidget()
+        details = QVBoxLayout(tools)
+        details.setContentsMargins(0, 0, 0, 0)
+        self.info_label = QLabel("No device selected.")
+        self.info_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.info_label.setWordWrap(True)
+        details.addWidget(self.info_label)
+        tool_actions = QHBoxLayout()
+        for button in self.buttons[3:]:
+            tool_actions.addWidget(button)
         self.save_button = QPushButton("Save screenshot PNG")
         self.save_button.clicked.connect(self.save_screenshot)
-        layout.addWidget(self.save_button)
-        self.status = QLabel(
-            "Enter an ADB path or use adb from PATH, then discover devices."
-        )
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        self.info_label = QLabel("No device selected.")
-        self.info_label.setWordWrap(True)
-        layout.addWidget(self.info_label)
+        tool_actions.addWidget(self.save_button)
+        tool_actions.addStretch()
+        details.addLayout(tool_actions)
         self.preview = QLabel("Screenshot preview")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumHeight(200)
         self.preview.setObjectName("panel")
-        layout.addWidget(self.preview, 1)
+        details.addWidget(self.preview, 1)
+        self._add_disclosure(layout, "Device tools and screenshot", tools)
+        layout.addStretch()
+
         self.adb_path.editingFinished.connect(self.save_settings)
         self.host.editingFinished.connect(self.save_settings)
         self.port.editingFinished.connect(self.save_settings)
         self._set_enabled(True)
+
+    @staticmethod
+    def _add_disclosure(layout: QVBoxLayout, label: str, content: QWidget) -> None:
+        toggle = QToolButton()
+        toggle.setText(label)
+        toggle.setObjectName("disclosure")
+        toggle.setCheckable(True)
+        toggle.setArrowType(Qt.ArrowType.RightArrow)
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.toggled.connect(content.setVisible)
+        toggle.toggled.connect(
+            lambda expanded: toggle.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            )
+        )
+        content.hide()
+        layout.addWidget(toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(content)
 
     def _load_settings(self) -> None:
         try:
@@ -170,8 +247,11 @@ class DevicesPage(QWidget):
             *self.buttons,
         ]:
             control.setEnabled(enabled)
+        serial = self.device_list.currentData()
+        self.selected_label.setText(str(serial) if serial else "No device selected")
+        self.go_to_run.setEnabled(enabled and bool(serial))
         if enabled:
-            selected = self.device_list.currentData() is not None
+            selected = serial is not None
             for button in self.buttons[2:]:
                 button.setEnabled(selected)
         self.save_button.setEnabled(enabled and bool(self.screenshot_data))
@@ -185,6 +265,7 @@ class DevicesPage(QWidget):
         self.worker.finished.connect(self._finished)
         self._set_enabled(False)
         self.status.setText("Working…")
+        self.busy_changed.emit(True)
         self.worker.start()
 
     def _failed(self, message: str) -> None:
@@ -196,6 +277,7 @@ class DevicesPage(QWidget):
         self._set_enabled(True)
         if worker:
             worker.deleteLater()
+        self.busy_changed.emit(False)
         self.idle.emit()
 
     def cancel(self) -> None:
@@ -275,6 +357,7 @@ class DevicesPage(QWidget):
 
         def show(message):
             self.device_list.removeItem(self.device_list.currentIndex())
+            self.device_list.setCurrentIndex(-1)
             self.clear_preview()
             notify(self, message, "success", status=self.status)
 

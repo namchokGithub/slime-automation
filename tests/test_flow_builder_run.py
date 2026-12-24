@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from slime_automation.storage.templates import TemplateStore
 from slime_automation.storage.workflows import WorkflowStore
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
+from slime_automation.ui.pages.run import RunPage
 from slime_automation.ui.widgets.notifications import NotificationHost
 
 
@@ -130,6 +131,32 @@ def test_run_flow_sends_live_taps(setup):
     finish(app, page)
     assert adapter.taps == [("test-serial", 5, 5)]
     assert page.last_outcome == "completed"
+
+
+def test_run_page_executes_saved_flow_and_keeps_unsaved_editor_changes(setup):
+    app, builder, adapter, confirms = setup
+    add_steps(builder, 1)
+    assert builder.save()
+    add_steps(builder, 1)
+    run_page = RunPage(builder)
+    run_page.start_button.click()
+    assert builder.run_worker.workflow.name == "Daily"
+    assert not run_page.stop_button.isHidden()
+    finish(app, builder)
+    assert adapter.taps == [("test-serial", 5, 5)]
+    assert confirms == ["test-serial"]
+    assert builder.dirty
+    assert len(builder.draft.items) == 2
+    assert run_page.result.text() == "Completed"
+
+    adapter.delay = 0.2
+    run_page.start_button.click()
+    run_page.stop_button.click()
+    finish(app, builder)
+    assert run_page.result.text() == "Stopped"
+    assert adapter.taps == [("test-serial", 5, 5)]
+    assert confirms == ["test-serial"]
+    run_page.close()
 
 
 def test_run_requires_confirmation(setup):

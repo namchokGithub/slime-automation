@@ -15,7 +15,7 @@ Shared instructions for AI coding agents working in this repository, regardless 
 
 - **Project:** Slime Automation
 - **Purpose:** A local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
-- **Current state:** Desktop app with ADB device management, templates, workflow editing, Teach Mode, a dry-run Dashboard, a read-only Retry check, Flow Builder (build flows with waits and if/else conditions from reusable Screens and Buttons, then run them live on the selected device), Logs, Settings, and a workflow engine API. The UI uses a frameless Fluent style with dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
+- **Current state:** Frameless desktop app with Run for live execution of saved local flows, Build Flow for editing and testing steps, Connect for device selection, and Tools for dry runs, read-only retry checks, workflows, templates, Teach Mode, Logs, and Settings. It uses dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
 - **Requirements and roadmap:** `Overview.md`.
 - **Current behavior:** `docs/architecture.md`, `docs/workflows.md` (engine and Flow Builder), and `DESIGN.md` (UI).
 - **Improvement candidates:** `docs/system-context.md`.

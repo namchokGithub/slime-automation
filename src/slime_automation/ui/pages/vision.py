@@ -58,7 +58,7 @@ class VisionPage(QWidget):
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         info = QLabel(
-            "Capture a screenshot on Devices, then select PNG templates to test."
+            "Capture a screenshot on Connect, then select PNG templates to test."
         )
         info.setWordWrap(True)
         layout.addWidget(info)

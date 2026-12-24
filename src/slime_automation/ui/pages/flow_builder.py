@@ -95,7 +95,7 @@ from slime_automation.ui.pages.settings import (
     read_target_resolution,
     write_target_resolution,
 )
-from slime_automation.ui.widgets.notifications import notify
+from slime_automation.ui.widgets.notifications import notify, strip_paths
 from slime_automation.vision.matching import MatchError
 from slime_automation.vision.resize import (
     crop,
@@ -267,6 +267,8 @@ class FitCropView(CropView):
 
 class FlowBuilderPage(QWidget):
     running_changed = Signal(bool)
+    activity_changed = Signal(str, str)
+    elapsed_changed = Signal(str)
     idle = Signal()
 
     def __init__(
@@ -283,7 +285,7 @@ class FlowBuilderPage(QWidget):
         is_other_busy: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__()
-        self.setWindowTitle("Flow Builder")
+        self.setWindowTitle("Build Flow")
         data = Path.cwd() / ".slime-automation"
         self.devices = devices
         self.workflows = workflows or WorkflowStore(
@@ -371,24 +373,19 @@ class FlowBuilderPage(QWidget):
         scroll.setWidgetResizable(True)
         outer.addWidget(scroll)
         content = QWidget()
-        content.setMinimumSize(720, 600)
+        content.setObjectName("builderWorkspace")
+        content.setMinimumWidth(890)
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 4, 24, 16)
-        layout.setSpacing(10)
-        title = QLabel("Flow Builder")
-        title.setObjectName("pageTitle")
-        layout.addWidget(title)
-        intro = QLabel(
-            "Choose a saved Screen or capture a new one. Click a Button to use it, "
-            "or drag to create one, then add the step. "
-            "Run sends real taps to the device selected on Devices."
-        )
-        intro.setObjectName("intro")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
         header_card, header = self._card(QHBoxLayout)
+        header_card.setObjectName("builderToolbar")
+        title = QLabel("Build Flow")
+        title.setObjectName("sectionTitle")
+        header.addWidget(title)
+        header.addSpacing(12)
         self.flow_select = QComboBox()
         self.flow_select.setMinimumContentsLength(10)
         self.flow_select.setSizeAdjustPolicy(
@@ -397,7 +394,7 @@ class FlowBuilderPage(QWidget):
         self.flow_select.activated.connect(self._flow_selected)
         self.new_button = QPushButton("New flow")
         self.new_button.clicked.connect(self._ask_new_flow)
-        self.save_button = QPushButton("Save")
+        self.save_button = QPushButton("Save flow")
         self.save_button.setObjectName("primaryButton")
         self.save_button.clicked.connect(self.save)
         self.flow_timeout = QDoubleSpinBox()
@@ -408,7 +405,7 @@ class FlowBuilderPage(QWidget):
         self.flow_timeout.setSuffix(" s")
         self.flow_timeout.setMinimumWidth(96)
         self.flow_timeout.valueChanged.connect(self._timeout_changed)
-        header.addWidget(QLabel("Flow"))
+        self.flow_select.setAccessibleName("Saved flow to edit")
         header.addWidget(self.flow_select, 1)
         header.addWidget(self.new_button)
         header.addWidget(self.save_button)
@@ -422,7 +419,8 @@ class FlowBuilderPage(QWidget):
         layout.addWidget(splitter, 1)
 
         left_card, left = self._card()
-        left_card.setMinimumWidth(220)
+        left_card.setObjectName("builderPane")
+        left_card.setMinimumWidth(200)
         left.addWidget(self._section("Steps"))
         self.step_list = QListWidget()
         self.step_list.setObjectName("stepList")
@@ -458,10 +456,10 @@ class FlowBuilderPage(QWidget):
         left.addLayout(wait_row)
         splitter.addWidget(left_card)
 
-        right = QSplitter(Qt.Orientation.Vertical)
-        right.setChildrenCollapsible(False)
-        right.setMinimumWidth(460)
         image_card, image_box = self._card()
+        image_card.setObjectName("builderCanvas")
+        image_card.setMinimumWidth(385)
+        image_box.addWidget(self._section("Screen & Buttons"))
         screens = QHBoxLayout()
         self.screen_select = QComboBox()
         self.screen_select.setAccessibleName("Screen")
@@ -478,15 +476,12 @@ class FlowBuilderPage(QWidget):
             ("Replace saved image with this one…", self._replace_screen_image),
             ("Delete", self._delete_screen),
         )
-        screens.addWidget(self._section("Screen"))
         screens.addWidget(self.screen_select, 1)
         self.open_button = QPushButton("Open…")
         self.open_button.clicked.connect(self._open_image)
         self.capture_button = QPushButton("Capture")
         self.capture_button.setToolTip("Capture the screen of the selected device")
         self.capture_button.clicked.connect(self._capture)
-        screens.addWidget(self.open_button)
-        screens.addWidget(self.capture_button)
         screens.addWidget(self.screen_menu_button)
         image_box.addLayout(screens)
         size_row = QHBoxLayout()
@@ -537,15 +532,16 @@ class FlowBuilderPage(QWidget):
             self.zoom_fit_button,
             self.zoom_100_button,
         ):
-            draw_row.addWidget(button)
+            button.setAccessibleName(button.toolTip() or button.text())
         image_box.addLayout(draw_row)
         self.image_area = QVBoxLayout()
         self.image_placeholder = QLabel(
             "Open a screenshot or capture the device screen."
         )
-        self.image_placeholder.setObjectName("hint")
+        self.image_placeholder.setObjectName("builderEmptyScreen")
+        self.image_placeholder.setWordWrap(True)
         self.image_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_placeholder.setMinimumSize(360, 160)
+        self.image_placeholder.setMinimumHeight(175)
         self.image_area.addWidget(self.image_placeholder)
         image_box.addLayout(self.image_area, 1)
         button_row = QHBoxLayout()
@@ -559,16 +555,18 @@ class FlowBuilderPage(QWidget):
             ("Use as this Screen's marker", self._use_as_marker),
             ("Delete", self._delete_button),
         )
-        button_row.addWidget(self.pick_label, 1)
-        button_row.addWidget(self.button_menu_button)
+        for button in (self.open_button, self.capture_button, self.button_menu_button):
+            button_row.addWidget(button)
+        button_row.addStretch()
+        for button in (self.zoom_out_button, self.zoom_in_button, self.zoom_fit_button, self.zoom_100_button):
+            button_row.addWidget(button)
         image_box.addLayout(button_row)
-        right.addWidget(image_card)
+        image_box.addWidget(self.pick_label)
+        splitter.addWidget(image_card)
 
         settings_card, settings = self._card()
+        settings_card.setObjectName("builderPane")
         settings.addWidget(self._section("Step settings"))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(8)
         self.step_name = QLineEdit()
         self.step_name.setPlaceholderText("Optional step name (e.g. Open Daily)")
         self.mode_image = QRadioButton("Find && Tap")
@@ -582,11 +580,12 @@ class FlowBuilderPage(QWidget):
         self.mode_group.addButton(self.mode_wait_image)
         self.mode_group.addButton(self.mode_condition)
         self.mode_group.buttonToggled.connect(self._mode_changed)
-        self.check_other = QCheckBox("Check a different area before tapping")
-        self.has_next = QCheckBox("Wait for a next-screen area after tapping")
+        self.check_other = QCheckBox("Use a separate screen check")
+        self.check_other.setToolTip("Check a different area before tapping")
+        self.has_next = QCheckBox("Wait for the next screen")
         self.condition_box = QWidget()
         self.condition_box.setObjectName("cardSection")
-        cond_layout = QHBoxLayout(self.condition_box)
+        cond_layout = QVBoxLayout(self.condition_box)
         cond_layout.setContentsMargins(0, 0, 0, 0)
         cond_layout.setSpacing(8)
         self.edit_then_button = QPushButton("Then: 0 step(s) · Edit")
@@ -595,7 +594,6 @@ class FlowBuilderPage(QWidget):
         self.edit_else_button.clicked.connect(lambda: self._edit_branch("else"))
         cond_layout.addWidget(self.edit_then_button)
         cond_layout.addWidget(self.edit_else_button)
-        cond_layout.addStretch()
         self.condition_box.hide()
         self.step_timeout = QDoubleSpinBox()
         self.step_timeout.setLocale(QLocale.c())
@@ -609,20 +607,14 @@ class FlowBuilderPage(QWidget):
         self.threshold.setValue(0.8)
         for spin in (self.step_timeout, self.threshold):
             spin.setMinimumWidth(110)
-        grid.addWidget(QLabel("Step name"), 0, 0)
-        grid.addWidget(self.step_name, 0, 1, 1, 4)
-        grid.addWidget(QLabel("Action"), 1, 0)
-        modes = QHBoxLayout()
-        modes.setSpacing(16)
-        modes.addWidget(self.mode_image)
-        modes.addWidget(self.mode_point)
-        modes.addWidget(self.mode_wait_image)
-        modes.addWidget(self.mode_condition)
-        modes.addStretch()
-        grid.addLayout(modes, 1, 1, 1, 4)
-        grid.addWidget(self.condition_box, 2, 1, 1, 4)
-        grid.setColumnStretch(4, 1)
-        settings.addLayout(grid)
+        name_label = QLabel("Step name")
+        name_label.setBuddy(self.step_name)
+        settings.addWidget(name_label)
+        settings.addWidget(self.step_name)
+        settings.addWidget(QLabel("Action"))
+        for mode in (self.mode_image, self.mode_point, self.mode_wait_image, self.mode_condition):
+            settings.addWidget(mode)
+        settings.addWidget(self.condition_box)
         self.advanced_button = QToolButton()
         self.advanced_button.setObjectName("disclosure")
         self.advanced_button.setCheckable(True)
@@ -638,13 +630,12 @@ class FlowBuilderPage(QWidget):
         advanced.setContentsMargins(0, 0, 0, 0)
         advanced.setHorizontalSpacing(12)
         advanced.setVerticalSpacing(8)
-        advanced.addWidget(self.check_other, 0, 0, 1, 5)
-        advanced.addWidget(self.has_next, 1, 0, 1, 5)
+        advanced.addWidget(self.check_other, 0, 0, 1, 2)
+        advanced.addWidget(self.has_next, 1, 0, 1, 2)
         advanced.addWidget(QLabel("Wait up to"), 2, 0)
         advanced.addWidget(self.step_timeout, 2, 1)
-        advanced.addWidget(QLabel("Match threshold"), 2, 2)
-        advanced.addWidget(self.threshold, 2, 3)
-        advanced.setColumnStretch(4, 1)
+        advanced.addWidget(QLabel("Threshold"), 3, 0)
+        advanced.addWidget(self.threshold, 3, 1)
         self.advanced_box.hide()
         settings.addWidget(self.advanced_box)
         for changed in (
@@ -664,13 +655,13 @@ class FlowBuilderPage(QWidget):
         preview_outer.setContentsMargins(0, 4, 0, 0)
         preview_outer.setSpacing(6)
         preview_hint = QLabel(
-            "Selected step images (draw a box on the screenshot above to replace one, then click Update selected step):"
+            "Selected step images (draw a box on the screenshot to replace one, then click Update selected step):"
         )
         preview_hint.setObjectName("hint")
         preview_hint.setWordWrap(True)
         preview_outer.addWidget(preview_hint)
         preview_row = QHBoxLayout()
-        preview_row.setSpacing(12)
+        preview_row.setSpacing(6)
         self.step_preview_labels: dict[str, QLabel] = {}
         self.step_preview_cards: dict[str, QWidget] = {}
         for role, label_text in ROLE_LABELS.items():
@@ -683,7 +674,7 @@ class FlowBuilderPage(QWidget):
             caption.setObjectName("hint")
             thumb = QLabel()
             thumb.setObjectName("stepPreviewThumb")
-            thumb.setFixedSize(96, 56)
+            thumb.setFixedSize(66, 42)
             thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
             tile_layout.addWidget(caption)
             tile_layout.addWidget(thumb)
@@ -696,29 +687,34 @@ class FlowBuilderPage(QWidget):
         self.step_preview_box.hide()
         settings.addWidget(self.step_preview_box)
 
-        step_buttons = QHBoxLayout()
+        step_buttons = QVBoxLayout()
         self.add_button = QPushButton("Add step")
         self.add_button.setObjectName("primaryButton")
         self.add_button.clicked.connect(self.add_step)
         self.update_button = QPushButton("Update selected step")
         self.update_button.clicked.connect(self.update_step)
-        step_buttons.addStretch()
-        step_buttons.addWidget(self.update_button)
         step_buttons.addWidget(self.add_button)
+        step_buttons.addWidget(self.update_button)
         settings.addLayout(step_buttons)
-        right.addWidget(settings_card)
-        right.setStretchFactor(0, 1)
-        right.setStretchFactor(1, 0)
-        splitter.addWidget(right)
+        settings.addStretch(1)
+        inspector = QScrollArea()
+        inspector.setWidgetResizable(True)
+        inspector.setMinimumWidth(245)
+        inspector.setWidget(settings_card)
+        splitter.addWidget(inspector)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([300, 700])
+        splitter.setStretchFactor(2, 0)
+        splitter.setSizes([230, 650, 260])
 
         run_card, self.run_bar = self._card(QHBoxLayout)
+        run_card.setObjectName("builderToolbar")
         layout.addWidget(run_card)
         self.status = QLabel("Create a new flow or select one to edit.")
         self.status.setObjectName("status")
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
+        self.status.setContentsMargins(14, 3, 14, 8)
         layout.addWidget(self.status)
         self.edit_controls = [
             self.flow_select,
@@ -751,6 +747,11 @@ class FlowBuilderPage(QWidget):
         ]
 
     # ----- flows ----------------------------------------------------------------
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.busy:
+            self.refresh()
 
     def refresh(self) -> None:
         current = self.entry_path
@@ -1137,12 +1138,12 @@ class FlowBuilderPage(QWidget):
         if not serial:
             notify(
                 self,
-                "Select an online device on Devices first.",
+                "Select an online device on Connect first.",
                 "warning",
                 status=self.status,
             )
             return
-        if self.busy or getattr(self.devices, "busy", False):
+        if self.busy or getattr(self.devices, "busy", False) or self.is_other_busy():
             notify(
                 self,
                 "Wait for the current device operation to finish.",
@@ -2200,7 +2201,7 @@ class FlowBuilderPage(QWidget):
         self.elapsed = QLabel("")
         self.diagnostic_button = QPushButton("View failure image")
         self.diagnostic_button.setEnabled(False)
-        self.diagnostic_button.clicked.connect(self._view_diagnostic)
+        self.diagnostic_button.clicked.connect(self.view_diagnostic)
         for widget in (self.test_button, self.run_button, self.stop_button):
             self.run_bar.addWidget(widget)
         self.run_bar.addWidget(self.elapsed, 1)
@@ -2235,22 +2236,22 @@ class FlowBuilderPage(QWidget):
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         return box.exec() == QMessageBox.StandardButton.Yes
 
-    def _can_start(self) -> str | None:
+    def _can_start(self, status: QLabel) -> str | None:
         if self.busy:
             notify(
                 self,
                 "Wait for the current device operation or run to finish.",
                 "warning",
-                status=self.status,
+                status=status,
             )
             return None
         serial = self._device_serial()
         if not serial:
             notify(
                 self,
-                "Select an online device on Devices first.",
+                "Select an online device on Connect first.",
                 "warning",
-                status=self.status,
+                status=status,
             )
             return None
         if getattr(self.devices, "busy", False) or self.is_other_busy():
@@ -2258,17 +2259,17 @@ class FlowBuilderPage(QWidget):
                 self,
                 "Another device operation or run is in progress.",
                 "warning",
-                status=self.status,
+                status=status,
             )
             return None
         return serial
 
-    def _confirmed(self, serial: str) -> bool:
+    def _confirmed(self, serial: str, status: QLabel) -> bool:
         if serial in self.confirmed_serials:
             return True
         if not self.confirm_live(serial):
             notify(
-                self, "Run cancelled. No input was sent.", "warning", status=self.status
+                self, "Run cancelled. No input was sent.", "warning", status=status
             )
             return False
         self.confirmed_serials.add(serial)
@@ -2285,13 +2286,23 @@ class FlowBuilderPage(QWidget):
         if self.draft is None:
             notify(self, "Create or open a flow first.", "warning", status=self.status)
             return
-        serial = self._can_start()
+        serial = self._can_start(self.status)
         if serial is None:
             return
         if (self.dirty or self.entry_path is None) and not self.save():
             return
+        if self.entry_path is not None:
+            self._run_saved(self.entry_path, serial, self.status)
+
+    def run_saved_flow(self, path: Path, status: QLabel) -> None:
+        """Run the saved version without opening it or changing the editor draft."""
+        serial = self._can_start(status)
+        if serial is not None:
+            self._run_saved(path, serial, status)
+
+    def _run_saved(self, path: Path, serial: str, status: QLabel) -> None:
         try:
-            root = self.workflows.read(self.entry_path)
+            root = self.workflows.read(path)
             flows: dict[str, Workflow] = {}
             for entry in self.workflows.list():
                 if entry.workflow:
@@ -2300,11 +2311,11 @@ class FlowBuilderPage(QWidget):
                     flows[entry.workflow.id] = entry.workflow
             paths, children = prepare_dry_run(root, flows, self.templates.list())
         except (DryRunError, WorkflowStoreError, OSError, ValueError) as exc:
-            notify(self, f"Cannot run: {exc}", "error", status=self.status)
+            notify(self, f"Cannot run: {exc}", "error", status=status)
             return
-        if not self._confirmed(serial):
+        if not self._confirmed(serial, status) or self._can_start(status) != serial:
             return
-        self._start(root, serial, paths, children, cleanup=None, label="Flow")
+        self._start(root, serial, paths, children, cleanup=None, label=root.name, status=status)
 
     def test_step(self, index: int) -> None:
         if self.draft is None or not 0 <= index < len(self.draft.items):
@@ -2319,7 +2330,7 @@ class FlowBuilderPage(QWidget):
                 status=self.status,
             )
             return
-        serial = self._can_start()
+        serial = self._can_start(self.status)
         if serial is None:
             return
         try:
@@ -2369,7 +2380,7 @@ class FlowBuilderPage(QWidget):
                 status=self.status,
             )
             return
-        if not self._confirmed(serial):
+        if not self._confirmed(serial, self.status):
             return
         try:
             temporary = write_temp_templates(pending, self.temp_directory)
@@ -2387,14 +2398,16 @@ class FlowBuilderPage(QWidget):
             label=f"Step {item.number:02d}",
         )
 
-    def _start(self, workflow, serial, paths, children, *, cleanup, label) -> None:
+    def _start(
+        self, workflow, serial, paths, children, *, cleanup, label, status: QLabel | None = None
+    ) -> None:
         try:
             adapter = self._adapter(paths)
             poll_interval, _ = self.preferences()
         except (OSError, ValueError) as exc:
             if cleanup:
                 cleanup()
-            notify(self, f"Cannot run: {exc}", "error", status=self.status)
+            notify(self, f"Cannot run: {exc}", "error", status=status if status is not None else self.status)
             return
         self.diagnostic_record = None
         self.diagnostic_button.setEnabled(False)
@@ -2421,21 +2434,18 @@ class FlowBuilderPage(QWidget):
         self.running_changed.emit(True)
         self.started = time.monotonic()
         self._tick()
-        self.status.setText(f"{label} running on {serial}. Real taps are sent.")
+        self._report_activity("running", f"{label} running on {serial}.")
         logger.info("Live run started: %s on %s", workflow.id, serial)
         self.timer.start()
         worker.start()
 
     def stop(self) -> None:
-        if self.run_worker is not None:
+        if self.run_worker is not None and self.stop_button.isEnabled():
             self.run_worker.runner.stop()
             self.stop_button.setEnabled(False)
-            notify(
-                self,
-                "Stopping after the current operation…",
-                "info",
-                status=self.status,
-            )
+            message = "Stopping after the current operation…"
+            self._report_activity("stopping", message)
+            notify(self, message, "info")
 
     def _tick(self) -> None:
         limit = (
@@ -2443,16 +2453,27 @@ class FlowBuilderPage(QWidget):
             if self.run_worker is not None
             else (self.draft.timeout if self.draft is not None else self.flow_timeout.value())
         )
-        self.elapsed.setText(f"{time.monotonic() - self.started:.1f} / {limit:g} s")
+        elapsed = f"{time.monotonic() - self.started:.1f} / {limit:g} s"
+        self.elapsed.setText(elapsed)
+        self.elapsed_changed.emit(elapsed)
 
     def _progress(self, step_id: str, action: str, count: int) -> None:
-        self.status.setText(f"{self.run_label}: step {step_id} ({action}) · #{count}")
+        if self.stop_button.isEnabled():
+            self._report_activity("running", f"{self.run_label}: step {step_id} ({action}) · #{count}")
+
+    def _report_activity(self, state: str, message: str) -> None:
+        self.status.setText(message)
+        self.activity_changed.emit(state, message)
 
     def _outcome(self, state: str, message: str) -> None:
         self.last_outcome = state
         level = {"completed": "success", "stopped": "info"}.get(state, "error")
-        message = describe_refs(message, self.templates.list())
-        notify(self, message, level, status=self.status)
+        try:
+            message = describe_refs(message, self.templates.list())
+        except OSError:
+            logger.warning("Could not read templates for the run result.")
+        self._report_activity(state, strip_paths(message))
+        notify(self, message, level)
 
     def _save_diagnostic(self, data: bytes, step_id: str, reason: str) -> None:
         try:
@@ -2476,7 +2497,7 @@ class FlowBuilderPage(QWidget):
         self.diagnostic_record = record
         self.diagnostic_button.setEnabled(True)
 
-    def _view_diagnostic(self) -> None:
+    def view_diagnostic(self) -> None:
         if self.diagnostic_record:
             DiagnosticViewer(self.diagnostic_record, self).exec()
 

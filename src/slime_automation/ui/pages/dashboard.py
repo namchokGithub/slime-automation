@@ -141,6 +141,7 @@ class DashboardPage(QWidget):
         self.diagnostics_directory = (
             diagnostics_directory or Path.cwd() / ".slime-automation" / "diagnostics"
         )
+        self.is_live_busy = lambda: False
         self.worker = None
         self.diagnostic_record = None
         self.started = 0.0
@@ -153,11 +154,11 @@ class DashboardPage(QWidget):
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
         layout.setContentsMargins(32, 28, 32, 28)
-        title = QLabel("Dashboard")
+        title = QLabel("Dry run & retry check")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         layout.addWidget(QLabel("Run a workflow without sending game input."))
-        self.device = QLabel("Select a device on the Devices page.")
+        self.device = QLabel("Select a device on the Connect page.")
         self.device.setWordWrap(True)
         layout.addWidget(self.device)
         self.workflow_select = QComboBox()
@@ -231,7 +232,7 @@ class DashboardPage(QWidget):
         self.device.setText(
             f"Selected device: {serial}"
             if serial
-            else "Select a device on the Devices page."
+            else "Select a device on the Connect page."
         )
 
     def refresh(self):
@@ -250,18 +251,18 @@ class DashboardPage(QWidget):
             notify(self, f"Cannot read workflows: {exc}", "error", status=self.status)
 
     def _controls(self, running, paused=False):
-        self.start_button.setEnabled(not running)
+        self.start_button.setEnabled(not running and not self.is_live_busy())
         self.refresh_button.setEnabled(not running)
         self.workflow_select.setEnabled(not running)
         self.pause_button.setEnabled(running and not paused)
         self.resume_button.setEnabled(running and paused)
         self.stop_button.setEnabled(running)
-        self.retry_button.setEnabled(not running)
+        self.retry_button.setEnabled(not running and not self.is_live_busy())
 
     def check_retry(self):
         if self.busy:
             return
-        if self.devices.busy:
+        if self.devices.busy or self.is_live_busy():
             notify(
                 self,
                 "Wait for the current device operation to finish.",
@@ -274,7 +275,7 @@ class DashboardPage(QWidget):
         if not serial:
             notify(
                 self,
-                "Select an online device on Devices first.",
+                "Select an online device on Connect first.",
                 "warning",
                 status=self.status,
             )
@@ -304,7 +305,7 @@ class DashboardPage(QWidget):
     def start(self):
         if self.busy:
             return
-        if self.devices.busy:
+        if self.devices.busy or self.is_live_busy():
             notify(
                 self,
                 "Wait for the current device operation to finish.",
@@ -318,7 +319,7 @@ class DashboardPage(QWidget):
         if not serial or not selected:
             notify(
                 self,
-                "Select an online device on Devices and a workflow here.",
+                "Select an online device on Connect and a workflow here.",
                 "warning",
                 status=self.status,
             )

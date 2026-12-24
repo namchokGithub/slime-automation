@@ -51,13 +51,13 @@ class TeachPage(QWidget):
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         intro = QLabel(
-            "Capture a screen on Devices, crop a template on Templates, then add a step here. Nothing is executed when you save."
+            "Capture a screen on Connect, crop a template on Templates, then add a step here. Nothing is executed when you save."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
         row = QHBoxLayout()
         for label, destination in [
-            ("Devices", "Devices"),
+            ("Connect", "Connect"),
             ("Templates", "Templates"),
             ("Workflows", "Workflows"),
         ]:
@@ -77,7 +77,7 @@ class TeachPage(QWidget):
         self.action = QComboBox()
         self.action.addItem("Detect template", "detect")
         self.action.addItem("Wait for template", "wait_for")
-        self.action.addItem("Tap template (dry-run only in GUI)", "tap_template")
+        self.action.addItem("Tap template (with screen check)", "tap_template")
         self.action.currentIndexChanged.connect(self._action_changed)
         self.step_id = QLineEdit()
         self.step_id.setPlaceholderText("e.g. detect_daily")

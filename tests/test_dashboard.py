@@ -99,12 +99,17 @@ def test_dashboard_runs_selected_workflow_only_in_dryrun(tmp_path):
     page.close()
 
 
-def test_main_window_uses_dashboard():
+def test_main_window_opens_dashboard_from_tools():
     from slime_automation.ui.main_window import MainWindow
 
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
-    assert window.pages.widget(0) is window.dashboard_page
+    next(
+        action
+        for action in window.tools_menu.actions()
+        if action.text() == "Dry run & retry check"
+    ).trigger()
+    assert window.pages.currentWidget() is window.dashboard_page
     window.close()
     app.processEvents()
 

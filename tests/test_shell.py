@@ -12,18 +12,23 @@ from slime_automation.ui.main_window import MainWindow
 def test_navigation_displays_each_page():
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
-    assert window.pages.currentIndex() == 0
-    assert window.navigation.count() == 8
-    names = [window.navigation.item(i).text() for i in range(8)]
-    assert names.index("Flow Builder") == names.index("Workflows") + 1
-    for index in range(window.navigation.count()):
-        window.navigation.setCurrentRow(index)
+    assert window.pages.currentWidget() is window.run_page
+    tabs = {button.text(): button for button in window.navigation.buttons()}
+    assert tuple(tabs) == ("Run", "Build Flow", "Connect", "Tools")
+    for name, page in (
+        ("Connect", window.devices_page),
+        ("Build Flow", window.flow_builder_page),
+        ("Run", window.run_page),
+    ):
+        tabs[name].click()
         app.processEvents()
-        assert window.pages.currentIndex() == index
-        assert (
-            window.pages.currentWidget().windowTitle()
-            == window.navigation.item(index).text()
-        )
+        assert window.pages.currentWidget() is page
+        assert tabs[name].isChecked()
+    for action in window.tools_menu.actions():
+        action.trigger()
+        app.processEvents()
+        assert window.pages.currentWidget() is window.page_by_name[action.text()]
+        assert tabs["Tools"].isChecked()
     window.close()
 
 

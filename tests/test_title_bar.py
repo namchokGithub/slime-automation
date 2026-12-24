@@ -57,7 +57,7 @@ def test_title_bar_follows_theme():
     window.close()
 
 
-def test_sidebar_runs_full_height_and_title_bar_sits_over_content():
+def test_workspace_bar_spans_the_window_above_the_pages():
     from PySide6.QtCore import QPoint
 
     from slime_automation.ui.main_window import MainWindow
@@ -66,17 +66,16 @@ def test_sidebar_runs_full_height_and_title_bar_sits_over_content():
     window = MainWindow()
     window.show()
     app.processEvents()
-    assert window.sidebar.mapTo(window, QPoint(0, 0)) == QPoint(0, 0)
-    assert window.sidebar.height() == window.centralWidget().height()
-    bar_origin = window.title_bar.mapTo(window, QPoint(0, 0))
-    assert bar_origin == QPoint(window.sidebar.width(), 0)
+    assert window.workspace_bar.mapTo(window, QPoint(0, 0)) == QPoint(0, 0)
+    assert window.workspace_bar.width() == window.centralWidget().width()
+    assert window.title_bar.parentWidget() is window.workspace_bar
+    assert window.pages.mapTo(window, QPoint(0, 0)).y() == window.workspace_bar.height()
     window.close()
 
 
 def test_main_window_hosts_notifications_below_title_bar():
     from slime_automation.ui.main_window import MainWindow
     from slime_automation.ui.widgets.notifications import notify
-    from slime_automation.ui.widgets.title_bar import TITLE_BAR_HEIGHT
 
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
@@ -86,7 +85,7 @@ def test_main_window_hosts_notifications_below_title_bar():
     app.processEvents()
     (bar,) = window.notifications.bars()
     assert bar.isVisible()
-    assert window.notifications.y() >= TITLE_BAR_HEIGHT
+    assert window.notifications.y() >= window.workspace_bar.height()
     window.close()
 
 

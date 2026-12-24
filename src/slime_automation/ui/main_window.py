@@ -1,4 +1,4 @@
-"""Main window and sidebar navigation."""
+"""Main window and workspace navigation."""
 
 from pathlib import Path
 
@@ -6,10 +6,12 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QHBoxLayout,
     QLabel,
-    QListWidget,
     QMainWindow,
+    QMenu,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -19,7 +21,7 @@ from slime_automation.ui.pages.dashboard import DashboardPage
 from slime_automation.ui.pages.devices import DevicesPage
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
 from slime_automation.ui.pages.logs import LogsPage
-from slime_automation.ui.pages.placeholder import make_page
+from slime_automation.ui.pages.run import RunPage
 from slime_automation.ui.pages.settings import (
     SettingsPage,
     read_creation_defaults,
@@ -34,7 +36,6 @@ from slime_automation.ui.style import stylesheet
 from slime_automation.ui.widgets.notifications import NotificationHost
 from slime_automation.ui.widgets.title_bar import (
     RESIZE_MARGIN,
-    TITLE_BAR_HEIGHT,
     FramelessDialogFilter,
     TitleBar,
     resize_edges,
@@ -52,49 +53,6 @@ RESIZE_CURSORS = {
     _E.RightEdge | _E.TopEdge: Qt.CursorShape.SizeBDiagCursor,
     _E.LeftEdge | _E.BottomEdge: Qt.CursorShape.SizeBDiagCursor,
 }
-
-PAGES = (
-    (
-        "Dashboard",
-        "Overview",
-        "Device connection and automation are not available yet.",
-    ),
-    (
-        "Devices",
-        "Device management",
-        "Device discovery and screenshots will be available in a later phase.",
-    ),
-    (
-        "Workflows",
-        "Workflow library",
-        "Create and manage automation workflows in a later phase.",
-    ),
-    (
-        "Flow Builder",
-        "Flow builder",
-        "Build and run flows from screenshots.",
-    ),
-    (
-        "Templates",
-        "Template library",
-        "Capture and manage visual templates in a later phase.",
-    ),
-    (
-        "Teach Mode",
-        "Teach a workflow",
-        "Build workflows from game screens in a later phase.",
-    ),
-    (
-        "Logs",
-        "Activity log",
-        "Execution logs will appear here when automation is available.",
-    ),
-    (
-        "Settings",
-        "Preferences",
-        "Application and device settings will be available in a later phase.",
-    ),
-)
 
 
 def branding_images() -> Path:
@@ -121,42 +79,53 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(680, 440)
         root = QWidget()
         root.setObjectName("windowFrame")
-        layout = QHBoxLayout(root)
+        layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.title_bar = TitleBar(self)
         self._resize_cursor = False
-        sidebar = QWidget()
-        self.sidebar = sidebar
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(210)
-        side_layout = QVBoxLayout(sidebar)
-        side_layout.setContentsMargins(16, 28, 16, 20)
+        self.workspace_bar = QWidget()
+        self.workspace_bar.setObjectName("workspaceBar")
+        self.workspace_bar.setFixedHeight(60)
+        bar = QHBoxLayout(self.workspace_bar)
+        bar.setContentsMargins(14, 0, 0, 0)
+        bar.setSpacing(5)
         logo = QLabel()
         logo.setObjectName("logo")
-        logo.setAccessibleName("Rimuru logo")
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         logo.setPixmap(
             QPixmap(str(branding_images() / "rimuru-128x128.png")).scaled(
-                64,
-                64,
+                38,
+                38,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
-        side_layout.addWidget(logo)
-        brand = QLabel("SLIME  /  AUTOMATION")
+        bar.addWidget(logo)
+        brand = QLabel("Slime Automation")
         brand.setObjectName("brand")
-        side_layout.addWidget(brand)
-        subtitle = QLabel("LOCAL CONTROL")
-        subtitle.setObjectName("subtitle")
-        side_layout.addWidget(subtitle)
-        self.navigation = QListWidget()
-        self.navigation.setAccessibleName("Main navigation")
-        side_layout.addWidget(self.navigation, 1)
-        note = QLabel("Desktop companion\nLocal · Live runs enabled")
-        note.setObjectName("sidebarNote")
-        side_layout.addWidget(note)
+        bar.addWidget(brand)
+        bar.addSpacing(10)
+        self.navigation = QButtonGroup(self)
+        self.tools_menu = QMenu(self)
+        for name in ("Run", "Build Flow", "Connect", "Tools"):
+            button = QPushButton(name)
+            button.setObjectName("workspaceTab")
+            button.setCheckable(True)
+            bar.addWidget(button)
+            self.navigation.addButton(button)
+            if name == "Tools":
+                button.setMenu(self.tools_menu)
+            else:
+                button.clicked.connect(
+                    lambda _checked=False, page=name: self._navigate(page)
+                )
+        bar.addStretch(1)
+        self.connection_button = QPushButton()
+        self.connection_button.setObjectName("connectionButton")
+        self.connection_button.clicked.connect(lambda: self._navigate("Connect"))
+        bar.addWidget(self.connection_button)
+        bar.addWidget(self.title_bar)
+        layout.addWidget(self.workspace_bar)
         self.pages = QStackedWidget()
         self._close_pending = False
         self.devices_page = DevicesPage()
@@ -178,8 +147,8 @@ class MainWindow(QMainWindow):
             preferences=lambda: read_preferences(self.settings_page.path),
             is_other_busy=lambda: self.dashboard_page.busy,
         )
-        self.flow_builder_page.running_changed.connect(
-            lambda running: self.dashboard_page.start_button.setEnabled(not running)
+        self.dashboard_page.is_live_busy = lambda: (
+            self.flow_builder_page.run_worker is not None
         )
         self.flow_builder_page.idle.connect(self._finish_close)
         self.teach_page = TeachPage()
@@ -198,40 +167,43 @@ class MainWindow(QMainWindow):
         self.dashboard_page.diagnostic_changed.connect(self.logs_page.set_diagnostic)
         self.vision_page.idle.connect(self._finish_close)
         self.devices_page.screenshot_changed.connect(self.vision_page.set_screenshot)
-        for name, heading, description in PAGES:
-            self.navigation.addItem(name)
-            if name == "Dashboard":
-                page = self.dashboard_page
-            elif name == "Devices":
-                page = self.devices_page
-            elif name == "Workflows":
-                page = self.workflows_page
-            elif name == "Flow Builder":
-                page = self.flow_builder_page
-            elif name == "Logs":
-                page = self.logs_page
-            elif name == "Settings":
-                page = self.settings_page
-            elif name == "Teach Mode":
-                page = self.teach_page
-            elif name == "Templates":
-                page = self.vision_page
-            else:
-                page = make_page(name, heading, description)
+        self.run_page = RunPage(self.flow_builder_page)
+        self.run_page.navigate.connect(self._navigate)
+        self.run_page.edit_requested.connect(self._edit_saved_flow)
+        self.devices_page.device_list.currentIndexChanged.connect(
+            self._update_connection
+        )
+        self.devices_page.busy_changed.connect(self._update_connection)
+        self.devices_page.go_to_run.clicked.connect(lambda: self._navigate("Run"))
+        self.flow_builder_page.running_changed.connect(self._live_run_changed)
+        self.dashboard_page.idle.connect(self.run_page.update_controls)
+        self.flow_builder_page.idle.connect(self.run_page.update_controls)
+        self.page_by_name = {
+            "Run": self.run_page,
+            "Build Flow": self.flow_builder_page,
+            "Connect": self.devices_page,
+            "Dry run & retry check": self.dashboard_page,
+            "Workflows": self.workflows_page,
+            "Templates": self.vision_page,
+            "Teach Mode": self.teach_page,
+            "Logs": self.logs_page,
+            "Settings": self.settings_page,
+        }
+        tool_names = tuple(self.page_by_name)[3:]
+        for name, page in self.page_by_name.items():
             self.pages.addWidget(page)
-        self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.navigation.setCurrentRow(0)
-        content = QWidget()
-        content.setObjectName("contentArea")
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(0)
-        content_layout.addWidget(self.title_bar)
-        content_layout.addWidget(self.pages, 1)
-        layout.addWidget(sidebar)
-        layout.addWidget(content, 1)
+            if name in tool_names:
+                action = self.tools_menu.addAction(name)
+                action.triggered.connect(
+                    lambda _checked=False, page=name: self._navigate(page)
+                )
+        layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
-        self.notifications = NotificationHost(root, top_margin=TITLE_BAR_HEIGHT + 8)
+        self.notifications = NotificationHost(
+            root, top_margin=self.workspace_bar.height() + 8
+        )
+        self._update_connection()
+        self._navigate("Run")
         self._dialog_filter = FramelessDialogFilter(self)
         QApplication.instance().installEventFilter(self._dialog_filter)
         QApplication.instance().installEventFilter(self)
@@ -265,7 +237,7 @@ class MainWindow(QMainWindow):
             self._resize_cursor = True
 
     def eventFilter(self, watched, event) -> bool:
-        """Resize from the window edges and move by dragging the empty sidebar.
+        """Resize from the window edges and move by dragging the empty workspace bar.
 
         Runs for every widget in this window, so the edges need no visible margin.
         """
@@ -295,18 +267,49 @@ class MainWindow(QMainWindow):
             self._set_resize_cursor(Qt.Edge(0))
             handle.startSystemResize(edges)
             return True
-        if watched is self.sidebar:
+        if watched is self.workspace_bar:
             if kind == QEvent.Type.MouseButtonDblClick:
                 self.title_bar.toggle_maximized()
             elif handle.startSystemMove():
                 return True
         return super().eventFilter(watched, event)
 
+    def _update_connection(self) -> None:
+        serial = self.devices_page.device_list.currentData()
+        if self.devices_page.busy:
+            text = "Device operation…"
+        elif serial:
+            text = "Device connected"
+        else:
+            text = "Connect device"
+        self.connection_button.setText(text)
+        self.connection_button.setToolTip(str(serial) if serial else text)
+        self.run_page.update_controls()
+
+    def _live_run_changed(self, running: bool) -> None:
+        self.dashboard_page.start_button.setEnabled(
+            not running and not self.dashboard_page.busy
+        )
+        self.dashboard_page.retry_button.setEnabled(
+            not running and not self.dashboard_page.busy
+        )
+
+    def _edit_saved_flow(self, path: Path) -> None:
+        if self.flow_builder_page.entry_path != path:
+            self.flow_builder_page.open_flow(path)
+        if self.flow_builder_page.entry_path == path:
+            self._navigate("Build Flow")
+
     def _navigate(self, name: str) -> None:
-        for index in range(self.navigation.count()):
-            if self.navigation.item(index).text() == name:
-                self.navigation.setCurrentRow(index)
-                return
+        name = {"Devices": "Connect", "Flow Builder": "Build Flow"}.get(name, name)
+        page = self.page_by_name.get(name)
+        if page is None:
+            return
+        self.pages.setCurrentWidget(page)
+        tab = name if name in ("Run", "Build Flow", "Connect") else "Tools"
+        for button in self.navigation.buttons():
+            if button.text() == tab:
+                button.setChecked(True)
 
     def closeEvent(self, event) -> None:
         if (

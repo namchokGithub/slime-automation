@@ -43,7 +43,9 @@ def test_main_window_uses_workflow_page():
 
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
-    window.navigation.setCurrentRow(2)
+    next(
+        action for action in window.tools_menu.actions() if action.text() == "Workflows"
+    ).trigger()
     assert window.pages.currentWidget() is window.workflows_page
     window.close()
     app.processEvents()

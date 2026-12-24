@@ -230,3 +230,5 @@ __marimo__/
 
 # Local device settings
 .slime-automation/
+
+docs/testing
