@@ -3,7 +3,7 @@
 Slime Automation is a local Windows desktop utility. The frameless workspace uses a top bar with the Rimuru logo, Run, Build Flow, Connect, Tools, device status, and window controls. Drag empty space in the top bar to move the window or drag a window edge to resize it. Application dialogs use frameless styling and file dialogs use native styling. Windows 11 rounds the corners.
 
 - **Run** opens at launch. Saved flows appear on the left. The workspace shows the selected flow, its target device, and the live run and stop controls. The activity strip shows steps, elapsed time, the outcome, and a failure image when available.
-- **Build Flow** uses resizable panes for steps, the screenshot and saved Buttons, and the selected step settings. The editor supports keyboard reordering as well as drag and drop. Step settings use Action and Target lists and show only the fields that the action needs. Branch steps appear under their condition in the step list.
+- **Build Flow** uses resizable panes for steps, the screenshot and saved Buttons, and the selected step settings. The editor supports keyboard reordering as well as drag and drop. Step settings use Action and Target lists and show only the fields that the action needs. Branch steps and repeated steps appear under their step in the step list. The Edit Flow menu holds rename, duplicate, delete, import, export, and JSON editing.
 - **Connect** shows device discovery and selection first. Manual ADB connection settings and device screenshot tools are available in expandable sections.
 - **Tools** contains Dry run & retry check, Workflows, Templates, Teach Mode, Logs, and Settings.
 

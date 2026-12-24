@@ -146,15 +146,21 @@ class TemplateStore:
         *,
         screen: str | None = None,
         rect: tuple[int, int, int, int] | None = None,
+        identifier: str | None = None,
     ) -> Template:
-        """Save a template, or a Button when `screen` and `rect` are given."""
+        """Save a template, or a Button when `screen` and `rect` are given.
+
+        An import passes `identifier` to keep a Button's key.
+        """
         self._validate(name, category, threshold)
         try:
             decode_png(image)
         except MatchError as exc:
             raise TemplateError(str(exc)) from exc
-        identifier = uuid.uuid4().hex
+        identifier = identifier or uuid.uuid4().hex
         metadata, image_path = self._paths(identifier)
+        if metadata.exists() or image_path.exists():
+            raise TemplateError("This template already exists.")
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             image_path.write_bytes(image)

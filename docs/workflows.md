@@ -42,8 +42,25 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 | Wait for Image | `sNN_wait` (`wait_for` the image) with no `sNN_tap` after it |
 | Wait | `sNN_delay` (`wait`) |
 | Condition | `sNN_cond` (`condition` on the drawn image, with the **Then** and **Else** steps as `then` and `otherwise`) |
+| Repeat | `sNN_loop` (`loop`, 1–100 times) |
+| Run Flow | `sNN_flow` (`run_workflow`) |
 
 A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open the same step editor as the Workflows page, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
+
+A **Repeat** step runs the steps inside it a set number of times. Edit them with the same step editor as **Then** and **Else**. It needs at least one step.
+
+A **Run Flow** step runs another saved flow, so one flow can combine several. The list leaves out flows that would call the open flow again. The other flow runs as it was last saved. Its time counts toward the time limit of the flow that runs it, so raise **Time limit** for a combined flow. All flows in one run must have the same resolution.
+
+### Managing flows
+
+**Edit Flow** works on the open flow. **Duplicate**, **Export**, and **Edit JSON** save it first if it has changes.
+
+- **Rename** changes the display name and saves only that. The flow ID never changes, because other flows refer to it.
+- **Duplicate** copies the flow and the images that belong to it. The copy uses the same Screens and Buttons.
+- **Delete** removes the flow and its own images. It is refused while another flow runs this one. Screens, Buttons, and images that another flow uses are kept.
+- **Export** writes a ZIP file with the flow, every flow it runs, their images, and the Screens of the Buttons they use, with all Buttons on those Screens. It is refused if an image or a flow is missing.
+- **Import** accepts that ZIP file, or a workflow JSON file without images. An import never changes local data. Anything that is already here and identical is reused. A flow, Screen, or image that differs from the local one is added as a numbered copy, such as `daily_2`, and the imported flow uses the copy. If an import fails, everything it added is removed.
+- **Edit JSON** changes any field except the flow ID.
 
 ### Screens and Buttons
 
@@ -75,4 +92,4 @@ Drag steps in the list, or use **Up** and **Down**, to reorder them. **Update se
 
 Loaded images are normalized in memory to the device resolution entered or fetched with **Use device size** (remembered as `target_resolution` in `preferences.json`). Captures from the device are already native. The first box you add to a flow records that resolution in the flow, and the flow then rejects boxes from screenshots of another size. Opening a flow restores its resolution as the target size. A flow saved before this check existed shows a warning when opened. Redraw one of its steps and save to record the resolution. JPG input is accepted but may match less reliably.
 
-**Test selected step** runs only that step's generated steps, including the branch that matches for a condition; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Run flow** saves first, then resolves referenced templates and sub-workflows before starting. Both send real input after a confirmation shown once per device per session. Run also uses that preflight and the same worker, confirmation, and stop controls. It executes the saved version and leaves unsaved editor changes intact. During live execution, flow editing, device changes, and dry runs are disabled.
+**Test selected step** runs only that step's generated steps, including the branch that matches for a condition, every round of a repeat, and the saved version of any flow it runs; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Run flow** saves first, then resolves referenced templates and sub-workflows before starting. Both send real input after a confirmation shown once per device per session. Run also uses that preflight and the same worker, confirmation, and stop controls. It executes the saved version and leaves unsaved editor changes intact. During live execution, flow editing, device changes, and dry runs are disabled.

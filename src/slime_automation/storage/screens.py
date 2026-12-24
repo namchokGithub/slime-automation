@@ -102,11 +102,15 @@ class ScreenStore:
         self._replace(self._paths(screen.id)[0], text.encode("utf-8"))
         return screen
 
-    def create(self, image: bytes, name: str) -> Screen:
+    def create(
+        self, image: bytes, name: str, identifier: str | None = None
+    ) -> Screen:
         resolution = _size(image)
         name = self._name(name)
-        identifier = uuid.uuid4().hex
-        path = self._paths(identifier)[1]
+        identifier = identifier or uuid.uuid4().hex
+        metadata, path = self._paths(identifier)
+        if metadata.exists() or path.exists():
+            raise ScreenError("This Screen already exists.")
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:

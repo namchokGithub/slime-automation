@@ -50,6 +50,7 @@ from slime_automation.engine.adapter import AdbVisionDevice
 from slime_automation.engine.dryrun import DryRunError, prepare_dry_run
 from slime_automation.engine.flow_builder import (
     FLOW_ID_PATTERN,
+    IMAGE_KINDS,
     SCREEN_THRESHOLD,
     FlowDraft,
     LockedStep,
@@ -65,14 +66,23 @@ from slime_automation.engine.flow_builder import (
     search_area,
     step_data,
     step_templates,
+    template_refs,
     validate_box,
+    workflow_refs,
 )
 from slime_automation.engine.models import Workflow
 from slime_automation.engine.runner import WorkflowRunner, WorkflowStopped
+from slime_automation.storage.bundles import (
+    BundleError,
+    export_bundle,
+    import_bundle,
+)
 from slime_automation.storage.buttons import ButtonLibrary, ButtonUpdateError
 from slime_automation.storage.flows import (
     FlowPartialSave,
     FlowSaveError,
+    delete_flow,
+    duplicate_flow,
     remove_temp_templates,
     save_flow,
     write_temp_templates,
@@ -84,8 +94,13 @@ from slime_automation.storage.templates import (
     TemplateStore,
     describe_refs,
 )
-from slime_automation.storage.workflows import WorkflowStore, WorkflowStoreError
+from slime_automation.storage.workflows import (
+    WorkflowEntry,
+    WorkflowStore,
+    WorkflowStoreError,
+)
 from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
+from slime_automation.ui.dialogs.flow_json import FlowJsonDialog
 from slime_automation.ui.dialogs.normalize_image import NormalizeImageDialog
 from slime_automation.ui.dialogs.step_order import StepOrderDialog
 from slime_automation.ui.dialogs.template_editor import CropView
@@ -127,6 +142,8 @@ ACTIONS = {
     "wait_image": "Wait for Image",
     "wait": "Wait",
     "condition": "Condition",
+    "repeat": "Repeat",
+    "run_flow": "Run Flow",
 }
 UNSAVED_FLOW_DATA = "__unsaved__"
 
@@ -138,9 +155,17 @@ def to_qimage(image: NDArray[np.uint8]) -> QImage:
 class NewFlowDialog(QDialog):
     """Single-step dialog for creating a flow with inline validation."""
 
-    def __init__(self, taken_ids: set[str], parent=None) -> None:
+    def __init__(
+        self,
+        taken_ids: set[str],
+        parent=None,
+        *,
+        title: str = "New flow",
+        flow_id: str = "",
+        name: str = "",
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("New flow")
+        self.setWindowTitle(title)
         self.setMinimumWidth(380)
         self._taken = {item.casefold() for item in taken_ids}
         self.flow_id = ""
@@ -148,14 +173,15 @@ class NewFlowDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
-        heading = QLabel("New flow")
+        heading = QLabel(title)
         heading.setObjectName("sectionTitle")
         layout.addWidget(heading)
         form = QFormLayout()
         form.setSpacing(8)
-        self.id_input = QLineEdit()
+        self.id_input = QLineEdit(flow_id)
         self.id_input.setPlaceholderText("e.g. daily_predator")
-        self.name_input = QLineEdit()
+        self.name_input = QLineEdit(name)
+        self.name_input.setMaxLength(120)
         self.name_input.setPlaceholderText("Optional display name")
         form.addRow("Flow ID", self.id_input)
         form.addRow("Flow name", self.name_input)
@@ -333,6 +359,7 @@ class FlowBuilderPage(QWidget):
         self._loaded_roles: set[str] = set()  # settings copied from the selected step
         self.cond_then: list[dict] = []
         self.cond_else: list[dict] = []
+        self.repeat_steps: list[dict] = []
         self.dirty = False
         self.adb_worker: AdbWorker | None = None
         self.view: CropView | None = None
@@ -401,6 +428,15 @@ class FlowBuilderPage(QWidget):
         self.flow_select.activated.connect(self._flow_selected)
         self.new_button = QPushButton("New flow")
         self.new_button.clicked.connect(self._ask_new_flow)
+        self.flow_menu_button = self._menu_button(
+            "Edit Flow",
+            ("Rename…", self._rename_flow),
+            ("Duplicate…", self._ask_duplicate_flow),
+            ("Delete", self._delete_flow),
+            ("Import…", self._ask_import),
+            ("Export…", self._ask_export),
+            ("Edit JSON…", self._edit_json),
+        )
         self.save_button = QPushButton("Save flow")
         self.save_button.setObjectName("primaryButton")
         self.save_button.clicked.connect(self.save)
@@ -415,6 +451,7 @@ class FlowBuilderPage(QWidget):
         self.flow_select.setAccessibleName("Saved flow to edit")
         header.addWidget(self.flow_select, 1)
         header.addWidget(self.new_button)
+        header.addWidget(self.flow_menu_button)
         header.addWidget(self.save_button)
         header.addSpacing(16)
         header.addWidget(QLabel("Time limit"))
@@ -600,6 +637,26 @@ class FlowBuilderPage(QWidget):
         cond_layout.addWidget(self.edit_then_button)
         cond_layout.addWidget(self.edit_else_button)
         self.condition_box.hide()
+        self.flow_choice = QComboBox()
+        self.flow_choice.setAccessibleName("Flow to run")
+        self.flow_choice.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.repeat_box = QWidget()
+        self.repeat_box.setObjectName("cardSection")
+        repeat_layout = QVBoxLayout(self.repeat_box)
+        repeat_layout.setContentsMargins(0, 0, 0, 0)
+        repeat_layout.setSpacing(8)
+        repeat_label = QLabel("Number of times")
+        self.repeat_count = QSpinBox()
+        self.repeat_count.setLocale(QLocale.c())
+        self.repeat_count.setRange(1, 100)
+        self.repeat_count.setValue(2)
+        repeat_label.setBuddy(self.repeat_count)
+        self.repeat_button = QPushButton("Steps: 0 step(s) · Edit")
+        self.repeat_button.clicked.connect(self._edit_repeat)
+        for widget in (repeat_label, self.repeat_count, self.repeat_button):
+            repeat_layout.addWidget(widget)
         self.step_timeout = QDoubleSpinBox()
         self.step_timeout.setLocale(QLocale.c())
         self.step_timeout.setRange(0.5, 3600)
@@ -618,15 +675,18 @@ class FlowBuilderPage(QWidget):
         settings.addWidget(self.step_name)
         self.target_label = QLabel("Target")
         self.wait_label = QLabel("Wait time")
+        self.flow_label = QLabel("Flow")
         for label, field in (
             (QLabel("Action"), self.action),
             (self.target_label, self.target_select),
             (self.wait_label, self.wait_seconds),
+            (self.flow_label, self.flow_choice),
         ):
             label.setBuddy(field)
             settings.addWidget(label)
             settings.addWidget(field)
         settings.addWidget(self.condition_box)
+        settings.addWidget(self.repeat_box)
         self.advanced_button = QToolButton()
         self.advanced_button.setObjectName("disclosure")
         self.advanced_button.setText("Advanced settings")
@@ -745,6 +805,7 @@ class FlowBuilderPage(QWidget):
         self.edit_controls = [
             self.flow_select,
             self.new_button,
+            self.flow_menu_button,
             self.save_button,
             self.flow_timeout,
             self.step_list,
@@ -765,6 +826,9 @@ class FlowBuilderPage(QWidget):
             self.target_select,
             self.edit_then_button,
             self.edit_else_button,
+            self.flow_choice,
+            self.repeat_count,
+            self.repeat_button,
             self.add_button,
             self.update_button,
         ]
@@ -789,6 +853,7 @@ class FlowBuilderPage(QWidget):
             self.flow_select.addItem(
                 f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
             )
+        self._refresh_flow_choice(self.flow_choice.currentData())
         if self.draft is not None and current is None:
             self._show_unsaved_in_select()
         elif current is not None:
@@ -955,6 +1020,202 @@ class FlowBuilderPage(QWidget):
             "warning" if unchecked else "success",
             status=self.status,
         )
+
+    # ----- Edit Flow menu -------------------------------------------------------
+
+    def _flow_is_open(self) -> bool:
+        if self.draft is None:
+            self._warn("Create or open a flow first.")
+        return self.draft is not None
+
+    def _flow_is_saved(self) -> bool:
+        """Save the open flow if needed, so that its file is up to date."""
+        return self._flow_is_open() and (
+            (not self.dirty and self.entry_path is not None) or self.save()
+        )
+
+    def _error(self, message: str) -> None:
+        notify(self, message, "error", status=self.status)
+
+    def _rename_flow(self) -> None:
+        if not self._flow_is_open():
+            return
+        name = self.ask_text("Rename flow", "Flow name", self.draft.name)
+        if name is None:
+            return
+        if len(name) > 120:
+            self._warn("Enter a flow name of up to 120 characters.")
+            return
+        if self.entry_path is not None:
+            # Only the name is saved; other changes wait for Save flow.
+            try:
+                data = self.workflows.read(self.entry_path).model_dump(mode="json")
+                self.workflows.update(
+                    self.entry_path, data | {"name": name}, self.expected or b""
+                )
+                self.expected = self.entry_path.read_bytes()
+            except (WorkflowStoreError, OSError) as exc:
+                self._error(f"Not renamed: {exc}")
+                return
+        self.draft.name = name
+        self.refresh()
+        self._done(f"Renamed to '{name}'.")
+
+    def _ask_duplicate_flow(self) -> None:
+        if not self._flow_is_saved():
+            return
+        try:
+            taken = {e.workflow.id for e in self.workflows.list() if e.workflow}
+        except OSError as exc:
+            self._error(f"Cannot read workflows: {exc}")
+            return
+        dialog = NewFlowDialog(
+            taken,
+            self,
+            title="Duplicate flow",
+            flow_id=f"{self.draft.flow_id[:59]}_copy",
+            name=f"{self.draft.name[:115]} copy",
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.duplicate_flow(dialog.flow_id, dialog.flow_name)
+
+    def duplicate_flow(self, flow_id: str, name: str) -> None:
+        try:
+            entry = duplicate_flow(
+                self.workflows.read(self.entry_path),
+                flow_id,
+                name,
+                self.workflows,
+                self.templates,
+            )
+        except (FlowSaveError, WorkflowStoreError) as exc:
+            self._error(f"Not duplicated: {exc}")
+            return
+        self.refresh()
+        self.open_flow(entry.path)
+        self._done(f"Duplicated as '{flow_id}'. The copy is open.")
+
+    def _delete_flow(self) -> None:
+        if not self._flow_is_open():
+            return
+        name = self.draft.name
+        if not self.confirm_change(
+            f"Delete the flow '{name}'? This cannot be undone. Saved Screens and "
+            "Buttons are kept."
+        ):
+            return
+        if self.entry_path is not None:
+            try:
+                entry = WorkflowEntry(
+                    self.entry_path, self.workflows.read(self.entry_path)
+                )
+                delete_flow(
+                    entry, self.expected or b"", self.workflows, self.templates
+                )
+            except (FlowSaveError, WorkflowStoreError) as exc:
+                self._error(f"Not deleted: {exc}")
+                return
+        self.draft = None
+        self.entry_path = None
+        self.expected = None
+        self.pending_images = {}
+        self.dirty = False
+        self._reset_step_editor()
+        self.refresh()
+        self._render_steps()
+        self._done(f"Deleted '{name}'.")
+
+    def _ask_import(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Import flow", "", "Flows (*.zip *.json)"
+        )
+        if name:
+            self.import_flow(Path(name))
+
+    def import_flow(self, source: Path) -> None:
+        """Import a ZIP with its images, or a workflow JSON file without them."""
+        level = "success"
+        try:
+            if source.suffix.casefold() == ".json":
+                entry = self.workflows.import_file(source)
+                message = f"Imported '{entry.workflow.id}'."
+                try:
+                    prepare_dry_run(
+                        entry.workflow, self._flows_by_id(), self.templates.list()
+                    )
+                except (DryRunError, OSError) as exc:
+                    level = "warning"
+                    message += f" It cannot run yet: {exc}"
+            else:
+                result = import_bundle(
+                    source, self.workflows, self.templates, self.library.screens
+                )
+                entry = result.entry
+                message = (
+                    f"'{entry.workflow.id}' is already here. Nothing was changed."
+                    if result.already_here
+                    else f"Imported '{entry.workflow.id}' with its images."
+                )
+        except (BundleError, WorkflowStoreError, OSError) as exc:
+            self._error(f"Not imported: {exc}")
+            return
+        self._refresh_screens()
+        self._refresh_buttons()
+        self.refresh()
+        self.open_flow(entry.path)
+        notify(self, message, level, status=self.status)
+
+    def _ask_export(self) -> None:
+        if not self._flow_is_saved():
+            return
+        name, _ = QFileDialog.getSaveFileName(
+            self, "Export flow", f"{self.draft.flow_id}.zip", "Flows (*.zip)"
+        )
+        if not name:
+            return
+        path = Path(name)
+        if path.suffix.casefold() != ".zip":
+            path = path.with_name(f"{path.name}.zip")
+            if path.exists():  # the file dialog did not ask about this name
+                self._warn(f"{path.name} already exists. Choose another name.")
+                return
+        self.export_flow(path)
+
+    def export_flow(self, destination: Path) -> None:
+        if not self._flow_is_saved():
+            return
+        try:
+            export_bundle(
+                self.workflows.read(self.entry_path),
+                destination,
+                self.workflows,
+                self.templates,
+                self.library.screens,
+            )
+        except (BundleError, WorkflowStoreError) as exc:
+            self._error(f"Not exported: {exc}")
+            return
+        self._done(f"Exported '{self.draft.flow_id}' with its images.")
+
+    def _edit_json(self) -> None:
+        if not self._flow_is_saved():
+            return
+        path, expected = self.entry_path, self.expected or b""
+        try:
+            data = self.workflows.read(path).model_dump(mode="json")
+        except WorkflowStoreError as exc:
+            self._error(str(exc))
+            return
+
+        def save(changed: dict) -> None:
+            if changed.get("id") != data["id"]:
+                raise ValueError("The flow ID cannot change. Duplicate the flow.")
+            self.workflows.update(path, changed, expected)
+
+        dialog = FlowJsonDialog(data, save, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.refresh()
+            self.open_flow(path)
 
     def _timeout_changed(self, value: float) -> None:
         if self.draft is not None and self.draft.timeout != value:
@@ -1228,7 +1489,9 @@ class FlowBuilderPage(QWidget):
         self.step_name.clear()
         self.cond_then = []
         self.cond_else = []
+        self.repeat_steps = []
         self._update_branch_labels()
+        self._refresh_flow_choice(None)
         self._refresh_step_previews(None)
 
     def set_box(self, role: str, rect: Rect) -> None:
@@ -1714,21 +1977,24 @@ class FlowBuilderPage(QWidget):
 
     def _action_changed(self, *_args) -> None:
         kind = self.action.currentData()
-        is_wait = kind == "wait"
+        has_image = kind in IMAGE_KINDS
         self.condition_box.setVisible(kind == "condition")
+        self.repeat_box.setVisible(kind == "repeat")
         for widget in (self.wait_label, self.wait_seconds):
-            widget.setVisible(is_wait)
+            widget.setVisible(kind == "wait")
+        for widget in (self.flow_label, self.flow_choice):
+            widget.setVisible(kind == "run_flow")
         for widget in (self.target_label, self.target_select, self.advanced_button):
-            widget.setVisible(not is_wait)
-        self.advanced_box.setVisible(not is_wait and self.advanced_button.isChecked())
+            widget.setVisible(has_image)
+        self.advanced_box.setVisible(has_image and self.advanced_button.isChecked())
         self.check_other.setVisible(self._taps())
         self.has_next.setVisible(self._taps())
         self.step_timeout.setEnabled(kind != "condition")
         self._name_advanced_changes()
 
     def _area_chosen(self) -> None:
-        """A step with an area is not a plain wait."""
-        if self.action.currentData() == "wait":
+        """An area belongs to a step that looks at the screen."""
+        if self.action.currentData() not in IMAGE_KINDS:
             self.set_action("tap_image")
 
     def _target_chosen(self, index: int) -> None:
@@ -1764,7 +2030,7 @@ class FlowBuilderPage(QWidget):
         if self.draft is None or not 0 <= index < len(self.draft.items):
             return None
         step = self.draft.items[index]
-        if not isinstance(step, VisualStep) or step.kind == "wait":
+        if not isinstance(step, VisualStep) or step.kind not in IMAGE_KINDS:
             return None
         try:
             records = {t.ref: t for t in self.templates.list()}
@@ -1793,7 +2059,7 @@ class FlowBuilderPage(QWidget):
     def _name_advanced_changes(self, *_args) -> None:
         """Name the settings that differ from the defaults, since they can be hidden."""
         changes = []
-        if self.action.currentData() == "wait":
+        if self.action.currentData() not in IMAGE_KINDS:
             self.advanced_summary.hide()
             return
         if self._taps() and self.check_other.isChecked():
@@ -1817,16 +2083,48 @@ class FlowBuilderPage(QWidget):
     def _update_branch_labels(self) -> None:
         self.edit_then_button.setText(f"Then: {len(self.cond_then)} step(s) · Edit")
         self.edit_else_button.setText(f"Else: {len(self.cond_else)} step(s) · Edit")
+        self.repeat_button.setText(f"Steps: {len(self.repeat_steps)} step(s) · Edit")
 
-    def _edit_branch(self, branch: str) -> None:
-        current = self.cond_then if branch == "then" else self.cond_else
+    def _callable_flows(self, *, builtin: bool) -> dict[str, str]:
+        """Names of the flows the open flow can run without calling itself."""
+        entries = [e for e in self.workflows.list() if e.workflow]
+        blocked = {self.draft.flow_id} if self.draft is not None else set()
+        calls = {
+            e.workflow.id: workflow_refs(e.workflow.model_dump(mode="json")["steps"])
+            for e in entries
+        }
+        while found := {i for i, refs in calls.items() if refs & blocked} - blocked:
+            blocked |= found
+        return {
+            e.workflow.id: e.workflow.name
+            for e in entries
+            if e.workflow.id not in blocked and (builtin or not e.builtin)
+        }
+
+    def _refresh_flow_choice(self, selected: str | None) -> None:
+        try:
+            flows = self._callable_flows(builtin=False)
+        except OSError:
+            flows = {}
+        self.flow_choice.clear()
+        for flow_id, name in flows.items():
+            self.flow_choice.addItem(f"{name} · {flow_id}", flow_id)
+        if selected and selected not in flows:
+            self.flow_choice.addItem(selected, selected)
+        self.flow_choice.setCurrentIndex(
+            self.flow_choice.findData(selected) if selected else -1
+        )
+        self.flow_choice.setPlaceholderText(
+            "Choose a flow…" if flows else "No other saved flows"
+        )
+
+    def _edit_steps(self, title: str, current: list[dict]) -> list[dict]:
+        """Edit the steps inside another step; return `current` if cancelled."""
         template_names = {name: name for name in self.pending_images}
-        workflow_ids: set[str] = set()
+        workflow_ids: list[str] = []
         try:
             template_names.update({t.ref: t.label for t in self.templates.list()})
-            workflow_ids.update(
-                e.workflow.id for e in self.workflows.list() if e.workflow
-            )
+            workflow_ids = sorted(self._callable_flows(builtin=True))
         except OSError:
             pass
         dialog = StepOrderDialog(
@@ -1836,28 +2134,41 @@ class FlowBuilderPage(QWidget):
             template_names=dict(
                 sorted(template_names.items(), key=lambda item: item[1].casefold())
             ),
-            workflow_ids=sorted(workflow_ids),
+            workflow_ids=workflow_ids,
         )
-        dialog.setWindowTitle("Then steps" if branch == "then" else "Else steps")
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            if branch == "then":
-                self.cond_then = dialog.steps()
-            else:
-                self.cond_else = dialog.steps()
-            self._update_branch_labels()
+        dialog.setWindowTitle(title)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        return dialog.steps() if accepted else current
+
+    def _edit_branch(self, branch: str) -> None:
+        if branch == "then":
+            self.cond_then = self._edit_steps("Then steps", self.cond_then)
+        else:
+            self.cond_else = self._edit_steps("Else steps", self.cond_else)
+        self._update_branch_labels()
+
+    def _edit_repeat(self) -> None:
+        self.repeat_steps = self._edit_steps("Steps to repeat", self.repeat_steps)
+        self._update_branch_labels()
 
     def _build_step(
         self, number: int, existing: VisualStep | None = None
     ) -> tuple[VisualStep, dict[str, bytes]]:
         if self.draft is None:
             raise ValueError("Create or open a flow first.")
-        if self.action.currentData() == "wait":
+        kind = self.action.currentData()
+        if kind not in IMAGE_KINDS:
             step = VisualStep(
-                number=number,
-                kind="wait",
-                seconds=self.wait_seconds.value(),
-                label=self.step_name.text().strip(),
+                number=number, kind=kind, label=self.step_name.text().strip()
             )
+            if kind == "wait":
+                step.seconds = self.wait_seconds.value()
+            elif kind == "run_flow":
+                step.workflow = self.flow_choice.currentData() or ""
+            else:
+                step.count = self.repeat_count.value()
+                step.repeat_steps = list(self.repeat_steps)
+            step_data(self.draft.flow_id, step)  # report anything that is missing
             return step, {}
         if not self._taps():
             step = VisualStep(
@@ -1886,7 +2197,7 @@ class FlowBuilderPage(QWidget):
                     if self.image is None:
                         raise ValueError("Open a screenshot first.")
                     return step, {name: self._crop_png(role)}
-            if existing is not None and existing.kind != "wait":
+            if existing is not None and existing.kind in IMAGE_KINDS:
                 # The step may have been a tap: keep the image it looked for.
                 old = step_templates(self.draft.flow_id, existing)
                 role = "target" if "target" in old else "check"
@@ -2013,18 +2324,20 @@ class FlowBuilderPage(QWidget):
 
     def _has_screen_steps(self) -> bool:
         return any(
-            isinstance(item, LockedStep) or item.kind != "wait"
+            isinstance(item, LockedStep) or item.kind not in ("wait", "run_flow")
             for item in self.draft.items
         )
 
     def _drawn_resolution(self) -> tuple[int, int] | None:
         """The flow's resolution once the drawn boxes are added to it."""
         current = self.draft.resolution
-        sizes = {
-            self.library.screens.get(button.screen).resolution
-            for button in self.picks.values()
-        }
-        if self.image is not None and self.boxes:
+        kind = self.action.currentData()
+        buttons = list(self.picks.values()) if kind in IMAGE_KINDS else []
+        if kind == "repeat":
+            refs = template_refs(self.repeat_steps)
+            buttons = [t for t in self.templates.list() if t.key in refs]
+        sizes = {self.library.screens.get(b.screen).resolution for b in buttons}
+        if kind in IMAGE_KINDS and self.image is not None and self.boxes:
             sizes.add((self.image.shape[1], self.image.shape[0]))
         if not sizes:
             return current
@@ -2131,6 +2444,16 @@ class FlowBuilderPage(QWidget):
             self.wait_seconds.setValue(item.seconds)
             self._refresh_step_previews(None)
             return
+        if item.kind == "run_flow":
+            self._refresh_flow_choice(item.workflow)
+            self._refresh_step_previews(None)
+            return
+        if item.kind == "repeat":
+            self.repeat_count.setValue(item.count)
+            self.repeat_steps = list(item.repeat_steps)
+            self._update_branch_labels()
+            self._refresh_step_previews(None)
+            return
         if item.kind == "wait_image":
             self.step_timeout.setValue(item.timeout)
             self.threshold.setValue(item.threshold)
@@ -2222,7 +2545,13 @@ class FlowBuilderPage(QWidget):
         return QIcon(str(records[name].path)) if name in records else QIcon()
 
     @staticmethod
-    def _step_detail(item: VisualStep, labels: dict[str, str]) -> str:
+    def _step_detail(
+        item: VisualStep, labels: dict[str, str], flows: dict[str, str]
+    ) -> str:
+        if item.kind == "run_flow":
+            return f"Run {flows.get(item.workflow, item.workflow)}"
+        if item.kind == "repeat":
+            return f"Repeat {item.count} times"
         if item.kind == "wait":
             return f"Wait {item.seconds:g} s"
         if item.kind == "wait_image":
@@ -2236,13 +2565,13 @@ class FlowBuilderPage(QWidget):
         return detail + (" → next screen" if item.has_next else "")
 
     @staticmethod
-    def _branch_lines(
-        title: str, steps: list[dict], labels: dict[str, str]
+    def _nested_lines(
+        steps: list[dict], labels: dict[str, str], flows: dict[str, str]
     ) -> list[str]:
-        lines = [describe_step(step, labels) for step in steps[:MAX_BRANCH_LINES]]
+        lines = [describe_step(s, labels, flows) for s in steps[:MAX_BRANCH_LINES]]
         if len(steps) > MAX_BRANCH_LINES:
             lines.append(f"… {len(steps) - MAX_BRANCH_LINES} more")
-        return [f"   {title}", *(f"      {line}" for line in lines or ["No steps"])]
+        return [f"      {line}" for line in lines or ["No steps"]]
 
     def _render_steps(self, select: int = -1) -> None:
         self.step_list.clear()
@@ -2252,6 +2581,14 @@ class FlowBuilderPage(QWidget):
             records = {t.ref: t for t in self.templates.list()}
         except OSError:
             records = {}
+        try:
+            flows = {
+                e.workflow.id: e.workflow.name
+                for e in self.workflows.list()
+                if e.workflow
+            }
+        except OSError:
+            flows = {}
         labels = {ref: record.label for ref, record in records.items()}
         for item in self.draft.items:
             if isinstance(item, LockedStep):
@@ -2259,15 +2596,21 @@ class FlowBuilderPage(QWidget):
                 row = QListWidgetItem(text)
                 row.setForeground(QColor("#8193a2"))
             else:
-                detail = self._step_detail(item, labels)
+                detail = self._step_detail(item, labels, flows)
                 if item.label:
                     detail = f"{item.label} ({detail})"
                 lines = [f"{item.number:02d} · {detail}"]
                 if item.kind == "condition":
-                    lines += self._branch_lines("Then", item.then_steps, labels)
-                    lines += self._branch_lines("Else", item.else_steps, labels)
+                    lines += [
+                        "   Then",
+                        *self._nested_lines(item.then_steps, labels, flows),
+                        "   Else",
+                        *self._nested_lines(item.else_steps, labels, flows),
+                    ]
+                elif item.kind == "repeat":
+                    lines += self._nested_lines(item.repeat_steps, labels, flows)
                 row = QListWidgetItem("\n".join(lines))
-                if item.kind not in ("wait", "condition"):  # branches need the width
+                if item.kind in ("tap_image", "tap_point", "wait_image"):
                     row.setIcon(self._thumbnail(item, records))
             row.setData(Qt.ItemDataRole.UserRole, item)
             row.setToolTip(row.text())
@@ -2380,9 +2723,7 @@ class FlowBuilderPage(QWidget):
         serial = self._can_start(self.status)
         if serial is None:
             return
-        if (self.dirty or self.entry_path is None) and not self.save():
-            return
-        if self.entry_path is not None:
+        if self._flow_is_saved():
             self._run_saved(self.entry_path, serial, self.status)
 
     def run_saved_flow(self, path: Path, status: QLabel) -> None:
@@ -2391,16 +2732,39 @@ class FlowBuilderPage(QWidget):
         if serial is not None:
             self._run_saved(path, serial, status)
 
+    def _flows_by_id(self) -> dict[str, Workflow]:
+        flows: dict[str, Workflow] = {}
+        for entry in self.workflows.list():
+            if entry.workflow:
+                if entry.workflow.id in flows:
+                    raise DryRunError(f"Duplicate workflow ID: {entry.workflow.id}")
+                flows[entry.workflow.id] = entry.workflow
+        return flows
+
+    def _called_flows(
+        self, steps: list[dict]
+    ) -> tuple[dict[str, Path], dict[str, Workflow]]:
+        """Images and flows needed by the saved flows that these steps run."""
+        paths: dict[str, Path] = {}
+        children: dict[str, Workflow] = {}
+        names = workflow_refs(steps)
+        flows = self._flows_by_id() if names else {}
+        for name in sorted(names):
+            if name not in flows:
+                raise DryRunError(f"Missing workflow: {name}")
+            found, below = prepare_dry_run(flows[name], flows, self.templates.list())
+            paths |= found
+            children |= {name: flows[name], **below}
+        if self.draft.flow_id in children:
+            raise DryRunError("Recursive workflow reference.")
+        return paths, children
+
     def _run_saved(self, path: Path, serial: str, status: QLabel) -> None:
         try:
             root = self.workflows.read(path)
-            flows: dict[str, Workflow] = {}
-            for entry in self.workflows.list():
-                if entry.workflow:
-                    if entry.workflow.id in flows:
-                        raise DryRunError(f"Duplicate workflow ID: {entry.workflow.id}")
-                    flows[entry.workflow.id] = entry.workflow
-            paths, children = prepare_dry_run(root, flows, self.templates.list())
+            paths, children = prepare_dry_run(
+                root, self._flows_by_id(), self.templates.list()
+            )
         except (DryRunError, WorkflowStoreError, OSError, ValueError) as exc:
             notify(self, f"Cannot run: {exc}", "error", status=status)
             return
@@ -2425,33 +2789,23 @@ class FlowBuilderPage(QWidget):
         if serial is None:
             return
         try:
+            data = step_data(self.draft.flow_id, item)
             workflow = Workflow.model_validate(
                 {
                     "id": f"{self.draft.flow_id}__test",
                     "name": "Test step",
                     "timeout": float(self.draft.timeout),
-                    "steps": step_data(self.draft.flow_id, item),
+                    "steps": data,
                     "resolution": (
                         list(self.draft.resolution) if self.draft.resolution else None
                     ),
                 }
             )
-        except ValueError as exc:
+            called, children = self._called_flows(data)
+        except (ValueError, OSError) as exc:
             notify(self, f"Cannot test: {exc}", "error", status=self.status)
             return
-        names = set(step_templates(self.draft.flow_id, item).values())
-        if item.kind == "condition":
-            def _collect_refs(steps: list[dict]) -> None:
-                for sub in steps:
-                    for key in ("template", "expected_state", "expected_next"):
-                        if isinstance(sub.get(key), str):
-                            names.add(sub[key])
-                    for key in ("steps", "then", "otherwise"):
-                        if isinstance(sub.get(key), list):
-                            _collect_refs(sub[key])
-
-            _collect_refs(item.then_steps)
-            _collect_refs(item.else_steps)
+        names = template_refs(data)
         pending = {n: d for n, d in self.pending_images.items() if n in names}
         try:
             saved = {
@@ -2483,8 +2837,8 @@ class FlowBuilderPage(QWidget):
         self._start(
             workflow,
             serial,
-            {**saved, **temporary},
-            {},
+            {**called, **saved, **temporary},
+            children,
             cleanup=lambda: remove_temp_templates(temporary),
             label=f"Step {item.number:02d}",
         )

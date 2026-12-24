@@ -36,14 +36,18 @@ def test_action_list_shows_only_the_fields_it_needs(page):  # noqa: F811
                 page.wait_seconds,
                 page.condition_box,
                 page.advanced_button,
+                page.flow_choice,
+                page.repeat_box,
             )
         )
     assert shown == {
-        "Find & Tap": (True, False, False, True),
-        "Tap Position": (True, False, False, True),
-        "Wait for Image": (True, False, False, True),
-        "Wait": (False, True, False, False),
-        "Condition": (True, False, True, True),
+        "Find & Tap": (True, False, False, True, False, False),
+        "Tap Position": (True, False, False, True, False, False),
+        "Wait for Image": (True, False, False, True, False, False),
+        "Wait": (False, True, False, False, False, False),
+        "Condition": (True, False, True, True, False, False),
+        "Repeat": (False, False, False, False, False, True),
+        "Run Flow": (False, False, False, False, True, False),
     }
 
 

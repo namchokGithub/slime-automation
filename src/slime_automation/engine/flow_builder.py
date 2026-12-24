@@ -4,6 +4,7 @@ Pure functions only: no Qt, ADB, or storage access.
 """
 
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -11,6 +12,8 @@ from pydantic import ValidationError
 
 from slime_automation.engine.models import (
     Condition,
+    Loop,
+    RunWorkflow,
     Tap,
     TapTemplate,
     Wait,
@@ -27,10 +30,19 @@ Size = tuple[int, int]
 MIN_SEARCH_MARGIN = 40
 
 Role = Literal["target", "check", "next"]
-StepKind = Literal["tap_image", "tap_point", "wait", "wait_image", "condition"]
+StepKind = Literal[
+    "tap_image",
+    "tap_point",
+    "wait",
+    "wait_image",
+    "condition",
+    "repeat",
+    "run_flow",
+]
+IMAGE_KINDS = ("tap_image", "tap_point", "wait_image", "condition")
 
 _TEMPLATE_KEYS = ("template", "expected_state", "expected_next")
-_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond)$")
+_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond|loop|flow)$")
 
 
 @dataclass
@@ -49,6 +61,13 @@ class VisualStep:
     # Saved templates used instead of images that belong to this step.
     refs: dict[Role, str] = field(default_factory=dict)
     roi: Rect | None = None
+    count: int = 1
+    repeat_steps: list[dict] = field(default_factory=list)
+    workflow: str = ""
+
+    @property
+    def nested(self) -> list[dict]:
+        return [*self.then_steps, *self.else_steps, *self.repeat_steps]
 
 
 @dataclass
@@ -72,8 +91,13 @@ def template_name(flow_id: str, number: int, role: Role) -> str:
     return f"{flow_id}__s{number:02d}_{role}"
 
 
-def describe_step(step: dict, labels: dict[str, str]) -> str:
-    """One line for an engine step; `labels` maps template references to names."""
+def describe_step(
+    step: dict, labels: dict[str, str], flows: Mapping[str, str] | None = None
+) -> str:
+    """One line for an engine step.
+
+    `labels` maps template references to names, and `flows` maps flow IDs to names.
+    """
     action = step.get("action")
     image = labels.get(step.get("template"), step.get("template"))
     if action == "tap_template":
@@ -93,7 +117,8 @@ def describe_step(step: dict, labels: dict[str, str]) -> str:
         count = len(step.get("steps") or [])
         detail = f"Repeat {step.get('count')} × {count} step(s)"
     elif action == "run_workflow":
-        detail = f"Run {step.get('workflow')}"
+        workflow = step.get("workflow")
+        detail = f"Run {(flows or {}).get(workflow, workflow)}"
     else:
         detail = str(action).replace("_", " ").capitalize()
     return f"{step['name']} ({detail})" if step.get("name") else detail
@@ -175,6 +200,50 @@ class ButtonArea:
 _BRANCHES = ("steps", "then", "otherwise")
 
 
+def walk_steps(steps: list[dict]) -> Iterator[dict]:
+    """Every step, including the ones inside conditions and loops."""
+    for step in steps:
+        yield step
+        for branch in _BRANCHES:
+            yield from walk_steps(step.get(branch) or [])
+
+
+def template_refs(steps: list[dict]) -> set[str]:
+    return {
+        step[key]
+        for step in walk_steps(steps)
+        for key in _TEMPLATE_KEYS
+        if isinstance(step.get(key), str)
+    }
+
+
+def workflow_refs(steps: list[dict]) -> set[str]:
+    return {
+        step["workflow"]
+        for step in walk_steps(steps)
+        if isinstance(step.get("workflow"), str)
+    }
+
+
+def replace_refs(
+    steps: list[dict], templates: Mapping[str, str], workflows: Mapping[str, str]
+) -> list[dict]:
+    """Copy steps with new names for the given templates and flows."""
+    result = []
+    for step in steps:
+        step = dict(step)
+        for key in _TEMPLATE_KEYS:
+            if step.get(key) in templates:
+                step[key] = templates[step[key]]
+        if step.get("workflow") in workflows:
+            step["workflow"] = workflows[step["workflow"]]
+        for branch in _BRANCHES:
+            if step.get(branch):
+                step[branch] = replace_refs(step[branch], templates, workflows)
+        result.append(step)
+    return result
+
+
 def steps_use(steps: list[dict], button: ButtonArea) -> bool:
     return any(
         button.key in (step.get(k) for k in _TEMPLATE_KEYS)
@@ -212,7 +281,7 @@ def draft_uses(draft: FlowDraft, button: ButtonArea) -> bool:
         if (
             button.key in names.values()
             or button.taps(item.point, names.get("check"))
-            or steps_use([*item.then_steps, *item.else_steps], button)
+            or steps_use(item.nested, button)
         ):
             return True
     return False
@@ -230,6 +299,7 @@ def move_in_draft(draft: FlowDraft, button: ButtonArea, rect: Rect, size: Size) 
             item.point = box_center(*rect)
         item.then_steps = move_steps(item.then_steps, button, rect, size)
         item.else_steps = move_steps(item.else_steps, button, rect, size)
+        item.repeat_steps = move_steps(item.repeat_steps, button, rect, size)
 
 
 def step_data(flow_id: str, step: VisualStep) -> list[dict]:
@@ -247,6 +317,29 @@ def step_data(flow_id: str, step: VisualStep) -> list[dict]:
         if label:
             delay["name"] = label
         return [delay]
+    if step.kind == "run_flow":
+        if not step.workflow:
+            raise ValueError("Choose a flow to run.")
+        call: dict = {
+            "id": f"{prefix}_flow",
+            "action": "run_workflow",
+            "workflow": step.workflow,
+        }
+        if label:
+            call["name"] = label
+        return [call]
+    if step.kind == "repeat":
+        if not step.repeat_steps:
+            raise ValueError("Add at least one step to repeat.")
+        loop: dict = {
+            "id": f"{prefix}_loop",
+            "action": "loop",
+            "count": int(step.count),
+            "steps": list(step.repeat_steps),
+        }
+        if label:
+            loop["name"] = label
+        return [loop]
     if step.kind == "condition":
         if not SCREEN_THRESHOLD <= step.threshold <= 1:
             raise ValueError("Threshold must be between 0.80 and 1.00.")
@@ -434,6 +527,21 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
                 seconds=step.seconds,
                 label=step.name,
             )
+        elif match and match.group(2) == "flow" and isinstance(step, RunWorkflow):
+            parsed = VisualStep(
+                number=int(match.group(1)),
+                kind="run_flow",
+                workflow=step.workflow,
+                label=step.name,
+            )
+        elif match and match.group(2) == "loop" and isinstance(step, Loop):
+            parsed = VisualStep(
+                number=int(match.group(1)),
+                kind="repeat",
+                count=step.count,
+                repeat_steps=[s.model_dump(mode="json") for s in step.steps],
+                label=step.name,
+            )
         elif (
             match
             and match.group(2) == "cond"
@@ -529,23 +637,10 @@ def is_builder_template(flow_id: str, name: str) -> bool:
 
 def locked_templates(draft: FlowDraft) -> set[str]:
     """Template names referenced by steps Flow Builder did not create."""
-    names: set[str] = set()
-
-    def walk(step: dict) -> None:
-        for key in _TEMPLATE_KEYS:
-            if isinstance(step.get(key), str):
-                names.add(step[key])
-        for key in ("steps", "then", "otherwise"):
-            for child in step.get(key) or []:
-                if isinstance(child, dict):
-                    walk(child)
-
-    for item in draft.items:
-        if isinstance(item, LockedStep):
-            walk(item.data)
-        elif item.kind == "condition":
-            for child in item.then_steps:
-                walk(child)
-            for child in item.else_steps:
-                walk(child)
-    return names
+    return template_refs(
+        [
+            step
+            for item in draft.items
+            for step in ([item.data] if isinstance(item, LockedStep) else item.nested)
+        ]
+    )

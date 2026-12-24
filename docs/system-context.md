@@ -23,7 +23,7 @@ The repository implements tools for preparing, editing, and observing workflows.
 | Retry observation | Classify available, exhausted, ambiguous, or unknown using one captured frame; no input | `src/slime_automation/engine/retry_observe.py`, `src/slime_automation/engine/retry_state.py` |
 | Retry comparison | Compare two retry templates across screenshots; experimental attempt count through Windows OCR | `src/slime_automation/vision/retry_comparison.py`, `src/slime_automation/vision/retry_count.py` |
 | Screens and Buttons | Saved screenshots with named areas that any flow can use; recognition of new captures, usage lookup, delete protection, and position updates | `src/slime_automation/storage/screens.py`, `src/slime_automation/storage/buttons.py` |
-| Flow Builder | Screenshot normalization, box-to-step conversion, waits, Wait for Image, if/else conditions, reordering, flow save, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/ui/pages/flow_builder.py` |
+| Flow Builder | Screenshot normalization, box-to-step conversion, waits, Wait for Image, if/else conditions, repeats, running other flows, reordering, flow save, rename, duplicate, delete, JSON editing, ZIP export and import with images, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/storage/bundles.py`, `src/slime_automation/ui/pages/flow_builder.py` |
 | Predator observations | Nine detection-only screen observations with a CLI entry point | `src/slime_automation/engine/observe.py`, `workflows/predator_observe/` |
 
 Supported workflow actions are `tap`, `tap_template`, `swipe`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. See [workflows.md](workflows.md) and [predator-observe.md](predator-observe.md) for behavior and limitations.
@@ -70,9 +70,8 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 ### Flow Builder limits
 
 - Flows saved without a recorded `resolution` run unchecked. With multiscale search on, a coordinate step in such a flow can match its screen on a changed device resolution and tap the wrong position.
-- Exporting a workflow does not include its Screens, Buttons, or other images.
+- Export JSON on the Workflows page does not include Screens, Buttons, or other images. **Edit Flow > Export** in Flow Builder does.
 - A condition checks the screen once. A slow transition can select the Else branch, unless a **Wait for Image** step comes first.
-- **Test selected step** does not load sub-workflows. A condition whose branch contains `run_workflow` fails in a test, but **Run flow** can run it.
 
 ### Documentation drift
 

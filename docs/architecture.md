@@ -12,7 +12,7 @@ Saved templates use UUID-named PNG images and JSON metadata in `.slime-automatio
 
 Phase 5 provides Pydantic workflow models and schema, a GUI-independent runner, an ADB/vision adapter, and an in-process device ownership guard. The dry run tool uses the runner in dry-run mode, with cooperative worker controls and template reference preflight. Reusable Screens are stored in `.slime-automation/screens/` by `storage/screens.py`. A Button is a template with a permanent key, a source Screen, and a position. `storage/buttons.py` finds the flows that use a Button and updates them when it moves. Workflow JSON refers to a Button by key and to other templates by name.
 
-Build Flow (`engine/flow_builder.py`, `storage/flows.py`, `ui/pages/flow_builder.py`) converts screenshot boxes to ordinary workflow steps and templates. Run (`ui/pages/run.py`) executes a saved local workflow without replacing a draft in Build Flow. See `docs/workflows.md`.
+Build Flow (`engine/flow_builder.py`, `storage/flows.py`, `ui/pages/flow_builder.py`) converts screenshot boxes to ordinary workflow steps and templates. `storage/bundles.py` exports a flow with everything it needs as one ZIP file. Import unpacks only files with generated names into a temporary folder, reads them with the normal stores, and undoes its additions if it fails. Run (`ui/pages/run.py`) executes a saved local workflow without replacing a draft in Build Flow. See `docs/workflows.md`.
 
 The Workflows page lists bundled JSON files and local imports under `.slime-automation/workflows/`, validates their Pydantic structure, and exports validated files without overwriting. Validation does not resolve template or sub-workflow references; no execution is exposed on this page.
 
