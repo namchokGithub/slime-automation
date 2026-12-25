@@ -144,7 +144,7 @@ def test_builder_text_fits_at_the_default_size(window):
         assert button.width() >= button.sizeHint().width(), button.text()
     assert page.inspector.horizontalScrollBar().maximum() == 0
     assert page.step_list.horizontalScrollBar().maximum() == 0
-    assert page.step_list.item(0).toolTip() == page.step_list.item(0).text()
+    assert page.step_list.item(0).toolTip(0) == page.step_list.item(0).text(0)
     page.set_action("condition")
     page.advanced_button.setChecked(True)
     QApplication.processEvents()

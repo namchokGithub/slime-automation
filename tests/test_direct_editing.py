@@ -74,7 +74,7 @@ def test_clicking_a_button_changes_the_target_at_once(daily):
     assert target(daily) == "Daily"
     daily._clicked(430, 320)
     assert target(daily) == "Shop"
-    assert "Shop" in daily.step_list.item(0).text()
+    assert "Shop" in daily.step_list.item(0).text(0)
     daily.undo()
     assert target(daily) == "Daily"
 

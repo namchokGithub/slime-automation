@@ -5,6 +5,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from builder_steps import row_texts
 from test_flow_builder_page import png
 from test_flow_builder_screens import answer, drag, home, page, steps  # noqa: F401
 
@@ -83,7 +84,7 @@ def test_a_tap_without_a_target_is_not_saved(page):  # noqa: F811
     page.add_step("wait")
     page.set_action("tap_image")
     assert "Choose a Target" in page.problem_label.text()
-    assert "Choose a Target" in page.step_list.item(0).text()
+    assert "Choose a Target" in page.step_list.item(0).text(0)
     page.add_step("wait")
     assert not page.save()
     assert page.step_list.currentRow() == 0  # the step that needs attention
@@ -167,14 +168,12 @@ def test_branch_steps_appear_under_the_condition(page):  # noqa: F811
     ]
     page._edit_steps = lambda title, current: then_steps
     page.edit_then_button.click()
-    text = page.step_list.item(0).text()
-    assert [line.strip() for line in text.splitlines()] == [
+    assert row_texts(page.step_list.item(0)) == [
         "01 · If Home › Daily",
         "Then",
         "Wait for Home › Shop",
         "Open shop (Tap Home › Shop)",
-        "Else",
-        "No steps",
+        "Else · no steps",
     ]
     labels = []
     page.confirm_delete = lambda label: labels.append(label)

@@ -87,7 +87,7 @@ def test_second_flow_needs_no_capture_and_no_drawing(page, tmp_path):
     assert first[1].roi == [60, 60, 120, 110]
     assert later.workflows.read(later.entry_path).resolution == [1280, 720]
     assert len(later.templates.list()) == 2
-    assert "Home › Daily" in later.step_list.item(0).text()
+    assert "Home › Daily" in later.step_list.item(0).text(0)
     later.deleteLater()
 
 

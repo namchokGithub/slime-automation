@@ -57,6 +57,12 @@ A **Run Flow** step runs another saved flow, so one flow can combine several. Th
 
 **Duplicate** in the right-click menu of a step (Ctrl+D) copies it below itself, with its own images and settings. It also works before the flow is saved, but the step must be complete.
 
+**Disable** in the same menu (Ctrl+E) keeps a step in the flow, but Run flow and Dry run skip it and everything inside it. **Enable** turns it on again. **Test step** runs a disabled step. A flow whose steps are all disabled does not run. The step is saved with `"enabled": false`. Steps that are on have no such field, so older app versions can still open flows without disabled steps, but they refuse a flow that has one.
+
+The steps inside a condition or a repeat have their own rows below it. Select one to edit, duplicate, move, disable, delete, or test it. **+ Step** then adds the new step after it, in the same branch, and **Then** and **Else** add to the end of theirs. To add a main step again, select a main step first. Steps inside another step open in a form when you edit them. Dragging moves main steps only, with everything inside them.
+
+During a run of the open flow, a green outline in the list marks the step that is running. For a step that runs another flow, it stays on that step. It needs the flow to have no unsaved changes when the run starts.
+
 **+ Step > From another flow…** copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
 
 - A Button stays shared: moving it later updates every flow that uses it. Its step searches only the area around the Button's position, so a **Next** or **OK** button in another place needs a Button of its own.

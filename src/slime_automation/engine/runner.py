@@ -156,6 +156,8 @@ class WorkflowRunner:
 
         def walk(steps):
             for step in steps:
+                if not step.enabled:
+                    continue
                 if isinstance(step, RunWorkflow):
                     child = self.workflows.get(step.workflow)
                     if child is None or child.id != step.workflow:
@@ -223,6 +225,8 @@ class WorkflowRunner:
                 }
             except (TypeError, ValueError, AttributeError) as exc:
                 raise WorkflowError("Invalid workflow definition.") from exc
+            if not any(step.enabled for step in workflow.steps):
+                raise WorkflowError("Every step of this workflow is disabled.")
             reachable = self._resolve(workflow, set())
             with DeviceLocks().acquire(serial):
                 self.count = 0
@@ -338,6 +342,8 @@ class WorkflowRunner:
         within: tuple[tuple[WorkflowStep, int], ...] = (),
     ) -> None:
         for position, step in enumerate(steps):
+            if not step.enabled:
+                continue
             self._check(serial, deadline)
             self.count += 1
             if self.count > limit:

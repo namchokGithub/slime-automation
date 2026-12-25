@@ -17,13 +17,14 @@ from PySide6.QtWidgets import (
 
 from slime_automation.ui.style import THEMES
 
-State = Literal["pending", "running", "success", "error", "stopped"]
+State = Literal["pending", "running", "success", "error", "stopped", "disabled"]
 STATE_NAMES: dict[State, str] = {
     "pending": "Not started",
     "running": "Running",
     "success": "Done",
     "error": "Failed",
     "stopped": "Stopped",
+    "disabled": "Disabled",
 }
 IMAGE_SIZE = QSize(52, 34)
 
@@ -95,15 +96,20 @@ class RunSteps(QScrollArea):
         self._last: StepRow | None = None
         self._started = 0.0
 
-    def show_steps(self, steps: Iterable[tuple[str, QIcon]]) -> None:
-        """List the steps of a flow, none of them started."""
+    def show_steps(self, steps: Iterable[tuple[str, QIcon, bool]]) -> None:
+        """List the steps of a flow, none of them started; runs skip disabled ones."""
         body = QWidget()
         body.setObjectName("runStepsBody")
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        self.rows = [StepRow(title, image) for title, image in steps]
-        for row in self.rows:
+        self.rows = []
+        for title, image, enabled in steps:
+            row = StepRow(title, image)
+            if not enabled:
+                row.set_state("disabled")
+                row.set_detail("Disabled")
+            self.rows.append(row)
             layout.addWidget(row)
         layout.addStretch(1)
         self.current = None

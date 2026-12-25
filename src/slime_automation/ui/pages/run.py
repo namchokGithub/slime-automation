@@ -341,7 +341,7 @@ class RunPage(QWidget):
             message = self.position or message
         elif state == "completed":
             self._leave_step()
-            count = len(self.steps.rows)
+            count = sum(row.state != "disabled" for row in self.steps.rows)
             message = f"{message} {count} of {count} steps done."
         elif state in ("failed", "stopped"):
             self.steps.finish("error" if state == "failed" else "stopped")

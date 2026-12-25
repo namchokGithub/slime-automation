@@ -90,7 +90,7 @@ def test_build_save_reopen_and_run(setup):  # noqa: F811
     assert page.save(), page.status.text()
     page.open_flow(page.entry_path)
     assert [i.kind for i in page.draft.items] == ["tap_center", "press_key"]
-    rows = [page.step_list.item(i).text() for i in range(2)]
+    rows = [page.step_list.item(i).text(0) for i in range(2)]
     assert rows == ["01 · Tap the center of the screen", "02 · Press Space"]
     page.key_choice.setCurrentIndex(0)
     page.step_list.setCurrentRow(1)

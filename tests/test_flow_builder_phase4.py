@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pathlib import Path
 
 import pytest
+from builder_steps import row_texts
 from PySide6.QtWidgets import QDialog
 from test_flow_builder_run import add_steps, finish, setup  # noqa: F401
 from test_flow_builder_screens import answer, home, make_page, page, steps  # noqa: F401
@@ -80,13 +81,13 @@ def test_combined_flow_runs_the_other_flows(page):  # noqa: F811
     add_run_flow(page, "daily")
     assert page.save(), page.status.text()
     assert [(s.action, s.workflow) for s in steps(page)] == [("run_workflow", "daily")]
-    assert page.step_list.item(0).text() == "01 · Run Daily quest"
+    assert page.step_list.item(0).text(0) == "01 · Run Daily quest"
 
 
 def test_run_flow_needs_a_flow(page):  # noqa: F811
     page.new_flow("main", "Main")
     page.add_step("run_flow")
-    assert "Choose a flow" in page.step_list.item(0).text()
+    assert "Choose a flow" in page.step_list.item(0).text(0)
     assert not page.save()
     assert "Step 01" in page.status.text() and "Choose a flow" in page.status.text()
 
@@ -112,8 +113,7 @@ def test_repeat_runs_its_steps_again(page, monkeypatch):  # noqa: F811
     assert page.save(), page.status.text()
     (step,) = steps(page)
     assert (step.action, step.count, len(step.steps)) == ("loop", 3, 1)
-    lines = [line.strip() for line in page.step_list.item(0).text().splitlines()]
-    assert lines == ["01 · Repeat 3 times", "Wait 0.1 s"]
+    assert row_texts(page.step_list.item(0)) == ["01 · Repeat 3 times", "Wait 0.1 s"]
 
 
 def test_selecting_a_step_shows_what_it_does(page, monkeypatch):  # noqa: F811
@@ -226,7 +226,7 @@ def test_export_and_import_on_another_computer(page, tmp_path):  # noqa: F811
     other = make_page(tmp_path / "other")
     other.import_flow(tmp_path / "daily.zip")
     assert other.draft.flow_id == "daily"
-    assert "Home › Daily" in other.step_list.item(0).text()
+    assert "Home › Daily" in other.step_list.item(0).text(0)
     assert other.screen_select.findText("Home · 1280 × 720") >= 0
     other.deleteLater()
 

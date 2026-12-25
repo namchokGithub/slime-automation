@@ -34,6 +34,8 @@ def prepare_dry_run(
 
         def walk(steps):
             for step in steps:
+                if not step.enabled:
+                    continue
                 if isinstance(step, (Detect, WaitFor, Condition, TapTemplate)):
                     names.add(step.template)
                 if isinstance(step, (Tap, TapTemplate, Swipe)):

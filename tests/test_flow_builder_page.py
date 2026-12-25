@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import cv2
 import numpy as np
 import pytest
-from builder_steps import add_wait, type_name
+from builder_steps import add_wait, row_texts, type_name
 from PySide6.QtWidgets import QApplication
 
 from slime_automation.storage.templates import TemplateStore
@@ -367,7 +367,7 @@ def test_edit_wait_step_and_step_name_and_preview_images(page):
     add_wait(page, 1.5)
     type_name(page, "Pause")
     assert page.draft.items[0].label == "Pause"
-    assert "Pause" in page.step_list.item(0).text()
+    assert "Pause" in page.step_list.item(0).text(0)
     page.wait_seconds.setValue(4.0)
     assert page.draft.items[0].seconds == 4.0
     assert page.step_preview_box.isHidden()
@@ -403,9 +403,8 @@ def test_condition_step_add_save_reload_and_edit(page):
     page.edit_then_button.click()
     page.edit_else_button.click()
     page.set_box("target", (30, 30, 80, 40))
-    assert "Retry available" in page.step_list.item(0).text()
-    lines = [line.strip() for line in page.step_list.item(0).text().splitlines()]
-    assert lines[1:] == ["Then", "Wait 1 s", "Else", "Stop"]
+    assert "Retry available" in page.step_list.item(0).text(0)
+    assert row_texts(page.step_list.item(0))[1:] == ["Then", "Wait 1 s", "Else", "Stop"]
     assert page.save() is True
 
     page.open_flow(page.entry_path)

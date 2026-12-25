@@ -74,6 +74,7 @@ class VisualStep:
     repeat_steps: list[dict] = field(default_factory=list)
     workflow: str = ""
     key: str = "BACK"
+    enabled: bool = True
 
     @property
     def nested(self) -> list[dict]:
@@ -222,7 +223,7 @@ class ButtonArea:
         return point == box_center(*self.rect) and state in self.screen_keys
 
 
-_BRANCHES = ("steps", "then", "otherwise")
+_BRANCHES = ("steps", "then", "otherwise")  # in any action
 
 
 def walk_steps(steps: list[dict]) -> Iterator[dict]:
@@ -327,8 +328,61 @@ def move_in_draft(draft: FlowDraft, button: ButtonArea, rect: Rect, size: Size) 
         item.repeat_steps = move_steps(item.repeat_steps, button, rect, size)
 
 
+# The lists of steps inside a step, with the text to show for each one: fields of a
+# `VisualStep` by kind, and keys of a workflow step by action.
+BRANCHES = {
+    "condition": {"then": "Then", "otherwise": "Else"},
+    "loop": {"steps": "Steps"},
+}
+VISUAL_BRANCHES = {
+    "condition": {"then_steps": "Then", "else_steps": "Else"},
+    "repeat": {"repeat_steps": "Steps"},
+}
+# Where a nested step is: names of branches and positions in them, by turns.
+BranchPath = tuple[str | int, ...]
+
+
+def branches(step: VisualStep | dict) -> dict[str, str]:
+    if isinstance(step, VisualStep):
+        return VISUAL_BRANCHES.get(step.kind, {})
+    return BRANCHES.get(step.get("action"), {})
+
+
+def nested_at(step: VisualStep | dict, path: BranchPath) -> list[dict] | dict:
+    """The branch or the nested step at a path inside a step."""
+    found = step
+    for part in path:
+        if isinstance(found, VisualStep):
+            found = getattr(found, part)
+        elif isinstance(part, str):
+            found = found.setdefault(part, [])
+        else:
+            found = found[part]
+    return found
+
+
+def new_step_ids(draft: FlowDraft, number: int) -> Iterator[str]:
+    """IDs for steps inside step `number` that the flow does not use yet."""
+    nested = [
+        step
+        for item in draft.items
+        for step in ([item.data] if isinstance(item, LockedStep) else item.nested)
+    ]
+    taken = {step.get("id") for step in walk_steps(nested)}
+    names = (f"s{number:02d}_step{index}" for index in count(1))
+    return (name for name in names if name not in taken)
+
+
 def step_data(flow_id: str, step: VisualStep) -> list[dict]:
     """Workflow step dicts generated for one visual step."""
+    data = _enabled_step_data(flow_id, step)
+    if not step.enabled:
+        for part in data:
+            part["enabled"] = False
+    return data
+
+
+def _enabled_step_data(flow_id: str, step: VisualStep) -> list[dict]:
     if not 1 <= step.number <= MAX_NUMBER:
         raise ValueError(f"Step number must be between 1 and {MAX_NUMBER}.")
     prefix = f"s{step.number:02d}"
@@ -558,6 +612,7 @@ def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
         and wait.name in ("", tap.name)
         and wait.retry_limit == 0
         and wait.timeout == tap.timeout
+        and wait.enabled == tap.enabled
     ):
         return None
     has_next = tap.expected_next is not None
@@ -684,6 +739,7 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
             items.append(LockedStep(step.model_dump(mode="json")))
             index += 1
         else:
+            parsed.enabled = step.enabled
             items.append(parsed)
             index += consumed
     return FlowDraft(

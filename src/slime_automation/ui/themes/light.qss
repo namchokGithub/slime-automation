@@ -70,8 +70,8 @@ QRadioButton::indicator { width: 16px; height: 16px; border: 1px solid #A9B8CC; 
 QRadioButton::indicator:checked { border: none; width: 18px; height: 18px; image: url({icons}/radio-light.svg); }
 
 /* Lists and tables */
-QListWidget#stepList, QListWidget#stepPicker { background: #FFFFFF; border: 1px solid #C6D1E0; border-radius: 6px; margin-top: 0; padding: 4px; }
-QListWidget#stepList::item { padding: 6px 8px; border-left: 3px solid transparent; }
+QTreeWidget#stepList, QListWidget#stepPicker { background: #FFFFFF; border: 1px solid #C6D1E0; border-radius: 6px; margin-top: 0; padding: 4px; }
+QTreeWidget#stepList::item:selected { color: #1B1B1B; }
 QLabel#stepPreviewThumb { background: #EDF2F8; border: 1px solid #A9B8CC; border-radius: 4px; }
 QTableWidget { background: #EDF2F8; alternate-background-color: #E0E9F5; gridline-color: #C6D1E0; selection-background-color: #D6E7FE; selection-color: #1B1B1B; border: 1px solid #C6D1E0; border-radius: 6px; }
 QHeaderView::section { background: #FFFFFF; color: #1B1B1B; border: none; border-bottom: 1px solid #C6D1E0; padding: 6px; }
@@ -125,7 +125,7 @@ QMenu::item:selected { background: #D6E7FE; }
 QWidget#runLibrary { background: #EDF2F8; border-right: 1px solid #C6D1E0; }
 QListWidget#savedFlows { padding: 0; }
 QListWidget#savedFlows::item { min-height: 26px; padding: 10px; }
-QListWidget#savedFlows:focus, QListWidget#stepList:focus { border: 1px solid #005FB8; }
+QListWidget#savedFlows:focus, QTreeWidget#stepList:focus { border: 1px solid #005FB8; }
 QWidget#runStageBody { background: #F5F8FC; }
 QWidget#runControls, QWidget#runControls QLabel, QWidget#runActivity QLabel,
 QWidget#runLibrary QLabel, QFrame#builderToolbar QLabel, QFrame#builderPane QLabel,
@@ -146,11 +146,11 @@ QWidget#builderEmptyScreen QLabel { background: transparent; border: none; }
 QLabel#emptyTitle { font-size: 15px; font-weight: 600; }
 QWidget#builderWorkspace QSplitter::handle { width: 3px; background: #C6D1E0; }
 QWidget#builderWorkspace QSplitter::handle:hover { background: #005FB8; }
-QWidget#builderWorkspace QListWidget#stepList { background: transparent; border-color: transparent; }
-QWidget#builderWorkspace QListWidget#stepList::item { background: #FFFFFF; border: 1px solid #C6D1E0; border-radius: 6px; margin: 2px 0; padding: 8px; }
-QWidget#builderWorkspace QListWidget#stepList::item:hover { background: #E0E9F5; }
-QWidget#builderWorkspace QListWidget#stepList::item:selected { background: #D6E7FE; border-color: #005FB8; }
-QWidget#builderWorkspace QListWidget#stepList:focus { border-color: #005FB8; }
+QWidget#builderWorkspace QTreeWidget#stepList { background: transparent; border-color: transparent; }
+QWidget#builderWorkspace QTreeWidget#stepList::item { background: #FFFFFF; border: 1px solid #C6D1E0; border-radius: 6px; margin: 2px 0; padding: 8px; }
+QWidget#builderWorkspace QTreeWidget#stepList::item:hover { background: #E0E9F5; }
+QWidget#builderWorkspace QTreeWidget#stepList::item:selected { background: #D6E7FE; border-color: #005FB8; }
+QWidget#builderWorkspace QTreeWidget#stepList:focus { border-color: #005FB8; }
 QToolButton#disclosure { color: #005FB8; }
 QToolButton#disclosure:focus { border: 1px solid #005FB8; }
 

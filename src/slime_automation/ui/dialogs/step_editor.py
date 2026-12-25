@@ -378,6 +378,8 @@ class StepEditor(QDialog):
             )
         if action == "run_workflow":
             data["workflow"] = self.workflow.currentText().strip()
+        if self.original and self.original.get("enabled") is False:
+            data["enabled"] = False
         try:
             model = TypeAdapter(WorkflowStep).validate_python(data)
         except ValidationError as exc:

@@ -88,7 +88,7 @@ def test_add_wait_for_image_from_button_and_from_box(page):  # noqa: F811
     assert (own.template, own.threshold) == ("daily__s02_check", 0.9)
     stored = next(t for t in page.templates.list() if t.name == own.template)
     assert stored.threshold == 0.9
-    assert "Wait for HOME › Go" in page.step_list.item(0).text()
+    assert "Wait for HOME › Go" in page.step_list.item(0).text(0)
     page.open_flow(page.entry_path)
     page.step_list.setCurrentRow(0)
     assert page.action.currentData() == "wait_image" and page.step_timeout.value() == 45

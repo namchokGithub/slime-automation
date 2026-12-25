@@ -19,7 +19,6 @@ from PySide6.QtCore import (
     QPoint,
     QRect,
     QRectF,
-    QSize,
     Qt,
     QThread,
     QTimer,
@@ -36,7 +35,6 @@ from PySide6.QtGui import (
     QTransform,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QBoxLayout,
     QButtonGroup,
@@ -54,8 +52,6 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -76,29 +72,36 @@ from slime_automation.engine.flow_builder import (
     IMAGE_KINDS,
     SCREEN_THRESHOLD,
     UNCHECKED_KINDS,
+    BranchPath,
     FlowDraft,
     LockedStep,
     VisualStep,
     box_center,
+    branches,
     copy_step,
     describe_step,
     draft_uses,
     from_workflow,
     is_builder_template,
     move_in_draft,
+    nested_at,
+    new_step_ids,
     next_number,
     normalization_mode,
     search_area,
     step_data,
+    step_owners,
     step_templates,
     template_name,
     template_refs,
     uses_screen,
     validate_box,
+    walk_steps,
     workflow_refs,
 )
-from slime_automation.engine.models import KEYS, Workflow
+from slime_automation.engine.models import KEYS, RunWorkflow, Workflow
 from slime_automation.engine.runner import (
+    StepProgress,
     WorkflowError,
     WorkflowRunner,
     WorkflowStopped,
@@ -133,6 +136,7 @@ from slime_automation.storage.workflows import (
 from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
 from slime_automation.ui.dialogs.flow_json import FlowJsonDialog
 from slime_automation.ui.dialogs.normalize_image import NormalizeImageDialog
+from slime_automation.ui.dialogs.step_editor import StepEditor
 from slime_automation.ui.dialogs.step_order import StepOrderDialog
 from slime_automation.ui.dialogs.step_picker import (
     FlowChoices,
@@ -146,6 +150,7 @@ from slime_automation.ui.pages.settings import (
     write_target_resolution,
 )
 from slime_automation.ui.widgets.notifications import Level, notify, strip_paths
+from slime_automation.ui.widgets.step_list import StepList, StepPath, StepRow
 from slime_automation.vision.matching import MatchError
 from slime_automation.vision.resize import (
     crop,
@@ -171,7 +176,18 @@ ROLE_LABELS: dict[str, str] = {
 NEW_BUTTON = "new"
 ROLE_TARGET = "target"
 DEFAULT_WAIT = 30.0
-MAX_BRANCH_LINES = 5
+# The engine action that the step form starts with when a step is added to a branch.
+NESTED_ACTIONS = {
+    "tap_image": "tap_template",
+    "tap_point": "tap",
+    "tap_center": "tap_center",
+    "press_key": "press_key",
+    "wait_image": "wait_for",
+    "wait": "wait",
+    "condition": "condition",
+    "repeat": "loop",
+    "run_flow": "run_workflow",
+}
 ACTIONS = {
     "tap_image": "Find & Tap",
     "tap_point": "Tap Position",
@@ -200,7 +216,7 @@ class Snapshot:
     resolution: tuple[int, int] | None
     timeout: float
     images: dict[str, bytes]
-    row: int
+    selected: StepPath
 
 
 def to_qimage(image: NDArray[np.uint8]) -> QImage:
@@ -665,18 +681,10 @@ class FlowBuilderPage(QWidget):
         self.add_button = self._add_step_button()
         steps_header.addWidget(self.add_button)
         left.addLayout(steps_header)
-        self.step_list = QListWidget()
-        self.step_list.setObjectName("stepList")
-        self.step_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.step_list.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.step_list.currentRowChanged.connect(self._step_selected)
-        self.step_list.model().rowsMoved.connect(self._steps_reordered)
-        self.step_list.setIconSize(QSize(52, 34))
-        # Keep the end of a long row: it names the Button.
-        self.step_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.step_list.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
+        self.step_list = StepList()
+        self.step_list.currentItemChanged.connect(self._step_selected)
+        self.step_list.itemDoubleClicked.connect(self._edit_nested)
+        self.step_list.step_moved.connect(self._step_dragged)
         left.addWidget(self.step_list, 1)
         self._build_step_actions()
         self.steps_hint = QLabel("Drag to reorder. Right-click a step for more.")
@@ -1040,8 +1048,17 @@ class FlowBuilderPage(QWidget):
         settings_pane.setMinimumWidth(245)
         pane.setContentsMargins(0, 0, 0, 0)
         pane.addWidget(self.inspector, 1)
+        self.nested_edit_button = QPushButton("Edit…")
+        self.nested_edit_button.clicked.connect(self._edit_nested)
+        self.nested_add_button = QPushButton("+ Step")
+        self.nested_add_button.setMenu(
+            self._kinds_menu(self.nested_add_button, lambda kind: self.add_step(kind))
+        )
         self.no_settings_box = self._empty_state(
-            "No step is selected", "Select a step to change it."
+            "No step is selected",
+            "Select a step to change it.",
+            self.nested_edit_button,
+            self.nested_add_button,
         )
         pane.addWidget(self.no_settings_box, 1)
         splitter.addWidget(settings_pane)
@@ -1088,6 +1105,8 @@ class FlowBuilderPage(QWidget):
             self.flow_choice,
             self.repeat_count,
             self.repeat_button,
+            self.nested_edit_button,
+            self.nested_add_button,
             self.check_other,
             self.has_next,
             self.step_timeout,
@@ -1101,28 +1120,32 @@ class FlowBuilderPage(QWidget):
         self.duplicate_action.triggered.connect(self.duplicate_step)
         self.up_action = QAction("Move up", self)
         self.up_action.setShortcut("Alt+Up")
-        self.up_action.triggered.connect(lambda: self.move_step(self._selected(), -1))
+        self.up_action.triggered.connect(lambda: self._move_selected(-1))
         self.down_action = QAction("Move down", self)
         self.down_action.setShortcut("Alt+Down")
-        self.down_action.triggered.connect(lambda: self.move_step(self._selected(), 1))
+        self.down_action.triggered.connect(lambda: self._move_selected(1))
         self.delete_action = QAction("Delete", self)
         self.delete_action.setShortcuts(
             [QKeySequence(Qt.Key.Key_Delete), QKeySequence(Qt.Key.Key_Backspace)]
         )
         self.delete_action.triggered.connect(self._confirm_delete_step)
+        self.enable_action = QAction("Disable", self)
+        self.enable_action.setShortcut("Ctrl+E")
+        self.enable_action.triggered.connect(self.toggle_step)
         self.insert_actions = []
         for title, offset in (("Insert before", 0), ("Insert after", 1)):
             action = QAction(title, self)
             action.setMenu(
                 self._kinds_menu(
                     self,
-                    lambda kind, o=offset: self.add_step(kind, self._selected() + o),
+                    lambda kind, o=offset: self._insert_step(kind, o),
                 )
             )
             self.insert_actions.append(action)
         self.step_actions = (
             *self.insert_actions,
             self.duplicate_action,
+            self.enable_action,
             self.up_action,
             self.down_action,
             self.delete_action,
@@ -1132,16 +1155,28 @@ class FlowBuilderPage(QWidget):
             action.setShortcutVisibleInContextMenu(True)
             self.step_list.addAction(action)
         self.step_list.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
-        self.step_list.currentRowChanged.connect(self._update_step_actions)
+        self.step_list.currentItemChanged.connect(self._update_step_actions)
 
     def _update_step_actions(self, *_args) -> None:
-        row, count = self._selected(), self.step_list.count()
-        for action in self.insert_actions:
-            action.setEnabled(row >= 0)
-        self.duplicate_action.setEnabled(row >= 0)
-        self.delete_action.setEnabled(row >= 0)
-        self.up_action.setEnabled(row > 0)
-        self.down_action.setEnabled(0 <= row < count - 1)
+        path = self.step_list.path()
+        # A heading such as Then is not a step.
+        is_step = bool(path) and isinstance(path[-1], int)
+        for action in (
+            *self.insert_actions,
+            self.duplicate_action,
+            self.enable_action,
+            self.delete_action,
+        ):
+            action.setEnabled(is_step)
+        count = 0
+        if is_step:
+            count = (
+                self.step_list.count() if len(path) == 1 else len(self._branch(path))
+            )
+            enabled = self._is_enabled(path)
+            self.enable_action.setText("Disable" if enabled else "Enable")
+        self.up_action.setEnabled(is_step and path[-1] > 0)
+        self.down_action.setEnabled(is_step and path[-1] < count - 1)
 
     def _show_pane_content(self) -> None:
         """Show the steps and their settings, or how to start without them."""
@@ -2516,10 +2551,19 @@ class FlowBuilderPage(QWidget):
                 text = "Open or create a flow to add and edit steps."
             elif not self.draft.items:
                 text = "Add a step to see its settings here."
+            elif len(self.step_list.path()) > 1:
+                title, text = self._describe_nested(self.step_list.path())
             elif self._selected() >= 0:
                 title = "This step was not made here"
-                text = "It is kept as it is. You can move or delete it."
+                text = "It is kept as it is. You can move, disable, or delete it."
             self._set_settings_hint(title, text)
+            path = self.step_list.path()
+            self.nested_edit_button.setVisible(
+                len(path) > 1 and isinstance(path[-1], int)
+            )
+            self.nested_add_button.setVisible(
+                len(path) > 1 and isinstance(path[-1], str)
+            )
             self._refresh_step_previews(None)
             self._draw_roles()
             return
@@ -2675,8 +2719,8 @@ class FlowBuilderPage(QWidget):
             "Choose a flow…" if flows else "No other saved flows"
         )
 
-    def _edit_steps(self, title: str, current: list[dict]) -> list[dict]:
-        """Edit the steps inside another step; return `current` if cancelled."""
+    def _form_choices(self) -> dict:
+        """The images and flows that the forms for nested steps offer."""
         template_names = {name: name for name in self.pending_images}
         workflow_ids: list[str] = []
         try:
@@ -2684,14 +2728,17 @@ class FlowBuilderPage(QWidget):
             workflow_ids = sorted(self._callable_flows(builtin=True))
         except OSError:
             pass
-        dialog = StepOrderDialog(
-            current,
-            self,
-            allow_empty=True,
-            template_names=dict(
+        return {
+            "template_names": dict(
                 sorted(template_names.items(), key=lambda item: item[1].casefold())
             ),
-            workflow_ids=workflow_ids,
+            "workflow_ids": workflow_ids,
+        }
+
+    def _edit_steps(self, title: str, current: list[dict]) -> list[dict]:
+        """Edit the steps inside another step; return `current` if cancelled."""
+        dialog = StepOrderDialog(
+            current, self, allow_empty=True, **self._form_choices()
         )
         dialog.setWindowTitle(title)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
@@ -2710,10 +2757,149 @@ class FlowBuilderPage(QWidget):
         steps = self._edit_steps(title, getattr(step, name))
         self._edit_step(lambda edited, _images: setattr(edited, name, list(steps)))
 
+    # ----- steps inside a step --------------------------------------------------
+
+    def _branch(self, path: StepPath) -> list[dict]:
+        """The branch that holds the nested step at a path."""
+        return nested_at(self.draft.items[path[0]], path[1:-1])
+
+    def _is_enabled(self, path: StepPath) -> bool:
+        item = self.draft.items[path[0]]
+        if len(path) > 1:
+            return nested_at(item, path[1:]).get("enabled", True)
+        if isinstance(item, LockedStep):
+            return item.data.get("enabled", True)
+        return item.enabled
+
+    def _describe_nested(self, path: StepPath) -> tuple[str, str]:
+        """A title and a text for the settings of a nested row."""
+        around = self.step_list.item(path[0]).text(0).splitlines()[0]
+        if isinstance(path[-1], str):
+            title = branches(nested_at(self.draft.items[path[0]], path[1:-1]))[path[-1]]
+            return title, f"Steps inside {around}"
+        step = nested_at(self.draft.items[path[0]], path[1:])
+        return describe_step(step, *self.step_names()), f"Inside {around}"
+
+    def _change_nested(
+        self, change: Callable[[list[dict]], None], branch: StepPath, select: StepPath
+    ) -> None:
+        """Change the list of steps in a branch, then select a row."""
+        step = self.draft.items[branch[0]]
+        if self.run_worker is not None or not isinstance(step, VisualStep):
+            return
+        with self._reading_once():
+            if self._apply_change(
+                step, lambda edited, _: change(nested_at(edited, branch[1:])), "", None
+            ):
+                self.step_list.select(select)
+                self._update_step_actions()
+
+    def _ask_nested_step(self, step: dict, title: str) -> dict | None:
+        dialog = StepEditor(step, self, **self._form_choices())
+        dialog.setWindowTitle(title)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.result_step
+
+    def _edit_nested(self, *_args) -> None:
+        """Edit the selected nested step in a form."""
+        path = self.step_list.path()
+        if len(path) < 2 or isinstance(path[-1], str) or self.run_worker is not None:
+            return
+        step = self._ask_nested_step(self._branch(path)[path[-1]], "Edit step")
+        if step is not None:
+            self._change_nested(
+                lambda steps: steps.__setitem__(path[-1], step), path[:-1], path
+            )
+
+    def _insert_step(self, kind: str, offset: int) -> None:
+        """Insert a step before (0) or after (1) the selected one."""
+        path = self.step_list.path()
+        if len(path) > 1:
+            self._add_nested(kind, offset)
+        else:
+            self.add_step(kind, self._selected() + offset)
+
+    def _add_nested(self, kind: str, offset: int = 1) -> None:
+        """Add a step to the selected branch, next to the selected step if any."""
+        path = self.step_list.path()
+        if isinstance(path[-1], str):
+            branch = path
+            at = len(nested_at(self.draft.items[path[0]], path[1:]))
+        else:
+            branch, at = path[:-1], path[-1] + offset
+        number = self.draft.items[path[0]].number
+        step = self._ask_nested_step(
+            {
+                "id": next(new_step_ids(self.draft, number)),
+                "action": NESTED_ACTIONS[kind],
+            },
+            "Add step",
+        )
+        if step is not None:
+            self._change_nested(
+                lambda steps: steps.insert(at, step), branch, (*branch, at)
+            )
+
+    def _duplicate_nested(self, path: StepPath) -> None:
+        copy = deepcopy(self._branch(path)[path[-1]])
+        ids = new_step_ids(self.draft, self.draft.items[path[0]].number)
+        for step in walk_steps([copy]):
+            step["id"] = next(ids)
+        at = path[-1] + 1
+        self._change_nested(
+            lambda steps: steps.insert(at, copy), path[:-1], (*path[:-1], at)
+        )
+
+    def _move_selected(self, delta: int) -> None:
+        path = self.step_list.path()
+        if len(path) < 2:
+            self.move_step(self._selected(), delta)
+            return
+        if isinstance(path[-1], str):
+            return
+        at = path[-1] + delta
+        if 0 <= at < len(self._branch(path)):
+            self._change_nested(
+                lambda steps: steps.insert(at, steps.pop(path[-1])),
+                path[:-1],
+                (*path[:-1], at),
+            )
+
+    def toggle_step(self) -> None:
+        """Disable the selected step, so that runs skip it, or enable it again."""
+        path = self.step_list.path()
+        if not path or isinstance(path[-1], str) or self.run_worker is not None:
+            return
+        enabled = not self._is_enabled(path)
+
+        def change(step: dict) -> None:
+            step.pop("enabled", None)
+            if not enabled:
+                step["enabled"] = False
+
+        item = self.draft.items[path[0]]
+        if len(path) > 1:
+            self._change_nested(lambda steps: change(steps[path[-1]]), path[:-1], path)
+        elif isinstance(item, VisualStep):
+            self._edit_step(lambda step, _images: setattr(step, "enabled", enabled))
+        else:
+            self._remember()
+            locked = deepcopy(item)
+            change(locked.data)
+            self.draft.items[path[0]] = locked
+            self.dirty = True
+            self._update_row(path[0])
+        self._update_step_actions()
+        self._done(f"Step {'enabled' if enabled else 'disabled'}. Save to keep it.")
+
     # ----- changing a step ------------------------------------------------------
 
     def _selected_step(self) -> VisualStep | None:
+        """The selected main step; None while a row inside a step is selected."""
         index = self._selected()
+        if len(self.step_list.path()) > 1:
+            return None
         if self.draft is None or not 0 <= index < len(self.draft.items):
             return None
         item = self.draft.items[index]
@@ -3029,7 +3215,7 @@ class FlowBuilderPage(QWidget):
             self.draft.resolution,
             self.draft.timeout,
             dict(self.pending_images),
-            self._selected(),
+            self.step_list.path(),
         )
 
     def _remember(self, key: str = "") -> None:
@@ -3069,7 +3255,7 @@ class FlowBuilderPage(QWidget):
         self.flow_timeout.setValue(state.timeout)
         self.dirty = True
         self._undo_key = ""
-        self._render_steps(min(state.row, len(state.items) - 1))
+        self._render_steps(state.selected)
         self._show_undo()
 
     def _keep_images_for_undo(self) -> None:
@@ -3093,8 +3279,11 @@ class FlowBuilderPage(QWidget):
         return next_number(self.draft, extra, self._images())
 
     def add_step(self, kind: str, at: int | None = None) -> None:
-        """Add a step at a position, or after the selected step."""
+        """Add a main step at a position, or a step after the selected one."""
         if not self._flow_is_open():
+            return
+        if at is None and len(self.step_list.path()) > 1:
+            self._add_nested(kind)
             return
         try:
             step = VisualStep(number=self._new_number(), kind=kind, count=2)
@@ -3216,6 +3405,11 @@ class FlowBuilderPage(QWidget):
 
     def duplicate_step(self) -> None:
         index = self._selected()
+        path = self.step_list.path()
+        if len(path) > 1:
+            if isinstance(path[-1], int):
+                self._duplicate_nested(path)
+            return
         if self.draft is None or not 0 <= index < len(self.draft.items):
             self._warn("Select a step to duplicate.")
             return
@@ -3279,7 +3473,7 @@ class FlowBuilderPage(QWidget):
         self._render_steps(at + len(copies) - 1)
         return True
 
-    def _step_selected(self, _index: int) -> None:
+    def _step_selected(self, *_rows) -> None:
         self._undo_key = ""
         self.set_draw_role(NEW_BUTTON)
         self._clear_boxes()
@@ -3300,25 +3494,23 @@ class FlowBuilderPage(QWidget):
         index = self._selected()
         if self.draft is None or not 0 <= index < len(self.draft.items):
             return
-        row = self.step_list.item(index)
-        label = row.text().splitlines()[0] if row is not None else f"Step {index + 1}"
-        if self.confirm_delete(label):
+        path = self.step_list.path()
+        if isinstance(path[-1], str):
+            return
+        if not self.confirm_delete(self.step_list.currentItem().text(0).splitlines()[0]):
+            return
+        if len(path) > 1:
+            self._change_nested(lambda steps: steps.pop(path[-1]), path[:-1], path)
+        else:
             self.delete_step(index)
 
-    def _steps_reordered(self, *_args) -> None:
-        if self.draft is None:
+    def _step_dragged(self, source: int, target: int) -> None:
+        if self.draft is None or self.run_worker is not None:
             return
-        reordered = [
-            self.step_list.item(i).data(Qt.ItemDataRole.UserRole)
-            for i in range(self.step_list.count())
-        ]
-        if len(reordered) == len(self.draft.items) and all(
-            item is not None for item in reordered
-        ):
-            self._remember()
-            self.draft.items = reordered
-            self.dirty = True
-            self._update_step_actions()
+        self._remember()
+        self.draft.items.insert(target, self.draft.items.pop(source))
+        self.dirty = True
+        self._render_steps(target)
 
     def delete_step(self, index: int) -> None:
         if self.draft is None or not 0 <= index < len(self.draft.items):
@@ -3377,15 +3569,6 @@ class FlowBuilderPage(QWidget):
             detail = f"Tap at {item.point[0]}, {item.point[1]}"
         return detail + (" → next screen" if item.has_next else "")
 
-    @staticmethod
-    def _nested_lines(
-        steps: list[dict], labels: dict[str, str], flows: dict[str, str]
-    ) -> list[str]:
-        lines = [describe_step(s, labels, flows) for s in steps[:MAX_BRANCH_LINES]]
-        if len(steps) > MAX_BRANCH_LINES:
-            lines.append(f"… {len(steps) - MAX_BRANCH_LINES} more")
-        return [f"      {line}" for line in lines or ["No steps"]]
-
     @classmethod
     def _step_title(
         cls,
@@ -3429,8 +3612,8 @@ class FlowBuilderPage(QWidget):
             entries = []
         return labels, {e.workflow.id: e.workflow.name for e in entries if e.workflow}
 
-    def step_overview(self, draft: FlowDraft) -> list[tuple[str, QIcon]]:
-        """The title and image of each step of a saved flow."""
+    def step_overview(self, draft: FlowDraft) -> list[tuple[str, QIcon, bool]]:
+        """The title and image of each step of a saved flow, and if it is enabled."""
         records = self._step_images()
         labels, flows = self.step_names()
         return [
@@ -3439,32 +3622,32 @@ class FlowBuilderPage(QWidget):
                 self._thumbnail(draft.flow_id, item, records, {})
                 if isinstance(item, VisualStep)
                 else QIcon(),
+                item.enabled
+                if isinstance(item, VisualStep)
+                else item.data.get("enabled", True),
             )
             for item in draft.items
         ]
 
-    def _render_steps(self, select: int = -1) -> None:
+    def _render_steps(self, select: int | StepPath = ()) -> None:
         """List the steps again and select one of them."""
         with self._reading_once():
             self._fill_steps(select)
-            self._step_selected(select)
+            self._step_selected()
 
     def _refresh_step_rows(self) -> None:
         """List the steps again and keep the selection and the drawn areas."""
-        self._fill_steps(self._selected())
+        self._fill_steps(self.step_list.path())
         self._show_step()
 
-    def _fill_steps(self, select: int) -> None:
-        self.step_list.blockSignals(True)
-        self.step_list.clear()
-        items = self.draft.items if self.draft is not None else []
-        for item in items:
-            row = QListWidgetItem()
-            row.setData(Qt.ItemDataRole.UserRole, item)
-            self.step_list.addItem(row)
-        self._update_rows(range(len(items)))
-        self.step_list.setCurrentRow(select)
-        self.step_list.blockSignals(False)
+    def _fill_steps(self, select: int | StepPath) -> None:
+        if isinstance(select, int):
+            select = (select,) if select >= 0 else ()
+        count = len(self.draft.items) if self.draft is not None else 0
+        with self.step_list.quiet():
+            self.step_list.show_count(count)
+            self._update_rows(range(count))
+            self.step_list.select(select)
         self._show_pane_content()
 
     def _update_row(self, index: int) -> None:
@@ -3482,39 +3665,68 @@ class FlowBuilderPage(QWidget):
             for item in items
         )
         flows = self.step_names()[1] if needs_flows else {}
-        for index in indexes:
-            item, row = self.draft.items[index], self.step_list.item(index)
-            title = self._step_title(item, labels, flows)
-            if isinstance(item, LockedStep):
-                row.setText(f"{title} (kept as is)")
-                row.setForeground(QColor("#8193a2"))
-            else:
-                lines = [title]
+        selected = self.step_list.path()
+        with self.step_list.quiet():
+            for index in indexes:
+                item, row = self.draft.items[index], self.step_list.item(index)
+                title = self._step_title(item, labels, flows)
+                if isinstance(item, LockedStep):
+                    row.show(
+                        f"{title} (kept as is)",
+                        enabled=item.data.get("enabled", True),
+                        muted=True,
+                    )
+                    continue
                 if problem := self._step_problem(item, images):
-                    lines.append(f"⚠ {problem.partition(':')[0].rstrip('.')}")
-                if item.kind == "condition":
-                    lines += [
-                        "   Then",
-                        *self._nested_lines(item.then_steps, labels, flows),
-                        "   Else",
-                        *self._nested_lines(item.else_steps, labels, flows),
-                    ]
-                elif item.kind == "repeat" and item.repeat_steps:
-                    lines += self._nested_lines(item.repeat_steps, labels, flows)
-                row.setText("\n".join(lines))
+                    title += f"\n⚠ {problem.partition(':')[0].rstrip('.')}"
+                row.show(title, enabled=item.enabled)
                 row.setIcon(
+                    0,
                     self._thumbnail(
                         self.draft.flow_id, item, records, self.pending_images
-                    )
+                    ),
                 )
-            row.setData(Qt.ItemDataRole.UserRole, item)
-            row.setToolTip(row.text())
+                row.takeChildren()
+                self._add_nested_rows(row, item, labels, flows)
+            if self.step_list.path() != selected:
+                self.step_list.select(selected)
+
+    def _add_nested_rows(
+        self,
+        row: StepRow,
+        step: VisualStep | dict,
+        labels: dict[str, str],
+        flows: dict[str, str],
+    ) -> None:
+        """List the steps inside a step below its row."""
+        names = branches(step)
+        for name, title in names.items():
+            path = (*row.path, name)
+            steps = nested_at(step, (name,))
+            parent = row
+            # One branch with steps needs no heading.
+            if len(names) > 1 or not steps:
+                parent = StepRow(path)
+                parent.show(title if steps else f"{title} · no steps", muted=True)
+                row.addChild(parent)
+            for position, nested in enumerate(steps):
+                child = StepRow((*path, position), nested.get("id", ""))
+                child.show(
+                    describe_step(nested, labels, flows),
+                    enabled=nested.get("enabled", True),
+                )
+                parent.addChild(child)
+                self._add_nested_rows(child, nested, labels, flows)
+            parent.setExpanded(True)
+        row.setExpanded(True)
 
     # ----- running (live) -------------------------------------------------------
 
     def _build_run_bar(self) -> None:
         self.test_button = QPushButton("Test step")
-        self.test_button.clicked.connect(lambda: self.test_step(self._selected()))
+        self.test_button.clicked.connect(
+            lambda: self.test_step(self._selected(), self.step_list.path()[1:])
+        )
         self.test_button.setToolTip("Run only the selected step. This sends real taps.")
         self.dry_run_button = QPushButton("Dry run")
         self.dry_run_button.setToolTip(
@@ -3684,11 +3896,17 @@ class FlowBuilderPage(QWidget):
             children,
             cleanup=None,
             label=f"Dry run of {root.name}" if dry_run else root.name,
+            owners=(
+                step_owners(self.draft)
+                if self.draft is not None and path == self.entry_path and not self.dirty
+                else []
+            ),
             status=status,
             dry_run=dry_run,
         )
 
-    def test_step(self, index: int) -> None:
+    def test_step(self, index: int, inside: BranchPath = ()) -> None:
+        """Run one step, or the nested step at `inside`, even if it is disabled."""
         if self.draft is None or not 0 <= index < len(self.draft.items):
             notify(self, "Select a step to test.", "warning", status=self.status)
             return
@@ -3701,14 +3919,22 @@ class FlowBuilderPage(QWidget):
                 status=self.status,
             )
             return
-        if problem := self._step_problem(item, self._images()):
+        if inside and isinstance(inside[-1], str):
+            self._warn("Select a step to test.")
+            return
+        if not inside and (problem := self._step_problem(item, self._images())):
             self._warn(f"Cannot test: {problem}")
             return
         serial = self._can_start(self.status)
         if serial is None:
             return
         try:
-            data = step_data(self.draft.flow_id, item)
+            data = (
+                [nested_at(item, inside)]
+                if inside
+                else step_data(self.draft.flow_id, item)
+            )
+            data = [{**step, "enabled": True} for step in data]
             workflow = Workflow.model_validate(
                 {
                     "id": f"{self.draft.flow_id}__test",
@@ -3760,6 +3986,7 @@ class FlowBuilderPage(QWidget):
             children,
             cleanup=lambda: remove_temp_templates(temporary),
             label=f"Step {item.number:02d}",
+            owners=[index] * len(data),
         )
 
     def _start(
@@ -3771,6 +3998,7 @@ class FlowBuilderPage(QWidget):
         *,
         cleanup,
         label,
+        owners: list[int],
         status: QLabel | None = None,
         dry_run: bool = False,
     ) -> None:
@@ -3797,11 +4025,13 @@ class FlowBuilderPage(QWidget):
         )
         worker.progress.connect(self._progress)
         worker.step_progress.connect(self.step_progress)
+        worker.step_progress.connect(self._mark_running)
         worker.outcome.connect(self._outcome)
         worker.diagnostic.connect(self._save_diagnostic)
         worker.finished.connect(self._finished)
         self.run_worker = worker
         self.run_label = label
+        self.run_owners = owners
         for widget in self.edit_controls:
             widget.setEnabled(False)
         self._show_undo()
@@ -3839,6 +4069,16 @@ class FlowBuilderPage(QWidget):
         elapsed = f"{time.monotonic() - self.started:.1f} / {limit:g} s"
         self.elapsed.setText(elapsed)
         self.elapsed_changed.emit(elapsed)
+
+    def _mark_running(self, progress: StepProgress) -> None:
+        """Mark the step that runs now in the step list of the open flow."""
+        if progress.index >= len(self.run_owners):
+            return
+        # The list shows a step that runs another flow, but not that flow's steps.
+        step = next(
+            (s for s, _ in progress.within if isinstance(s, RunWorkflow)), progress.step
+        )
+        self.step_list.set_running(self.run_owners[progress.index], step.id)
 
     def _progress(self, step_id: str, action: str, count: int) -> None:
         if self.stop_button.isEnabled():
@@ -3888,6 +4128,7 @@ class FlowBuilderPage(QWidget):
         self.timer.stop()
         self._tick()
         worker, self.run_worker = self.run_worker, None
+        self.step_list.set_running(None)
         if worker is not None:
             worker.deleteLater()
         for widget in self.edit_controls:

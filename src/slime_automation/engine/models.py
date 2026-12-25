@@ -2,7 +2,13 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_serializer,
+    model_validator,
+)
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
 Seconds = Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)]
@@ -28,6 +34,15 @@ class Step(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: Identifier
     name: str = Field(default="", max_length=120)
+    enabled: bool = Field(default=True, description="Whether a run does this step.")
+
+    @model_serializer(mode="wrap")
+    def omit_default_enabled(self, handler) -> dict:
+        # Older app versions refuse unknown fields, so write it only when needed.
+        data = handler(self)
+        if data.get("enabled") is True:
+            del data["enabled"]
+        return data
 
     @model_validator(mode="after")
     def validate_roi(self):
