@@ -30,6 +30,8 @@ from slime_automation.ui.pages.settings import (
     read_retry_default,
 )
 
+TAPS = ("tap", "tap_template")
+
 
 class StepFormError(ValueError):
     """The form cannot produce a valid step."""
@@ -121,11 +123,20 @@ class StepEditor(QDialog):
             0, 3600, 30, source.get("timeout", self._usual_timeout())
         )
         self._limit_timeout()
+        self.wait_limit = self._decimal(
+            0, 3600, 0, source.get("wait_limit", self._usual_wait_limit())
+        )
+        self.wait_limit.setSingleStep(1)
         self.seconds = self._decimal(0.000001, 3600, 1, source.get("seconds", 1))
         self.threshold.setSingleStep(0.05)
         self.timeout.setSingleStep(1)
         self.seconds.setSingleStep(0.1)
         self._row("threshold", "Matching threshold", self.threshold)
+        self._row(
+            "wait_limit",
+            "Wait for the target up to (seconds, 0 checks once)",
+            self.wait_limit,
+        )
         self._row("timeout", "Timeout (seconds)", self.timeout)
         self._row("seconds", "Wait (seconds)", self.seconds)
         self.retry = self._integer(0, 10, source.get("retry_limit", default_retry))
@@ -194,6 +205,7 @@ class StepEditor(QDialog):
         for key, spin in (
             ("threshold", self.threshold),
             ("timeout", self.timeout),
+            ("wait_limit", self.wait_limit),
             ("seconds", self.seconds),
             ("retry_limit", self.retry),
             ("count", self.count),
@@ -207,6 +219,7 @@ class StepEditor(QDialog):
             for key, spin in (
                 ("threshold", self.threshold),
                 ("timeout", self.timeout),
+                ("wait_limit", self.wait_limit),
                 ("seconds", self.seconds),
             )
         ):
@@ -222,6 +235,13 @@ class StepEditor(QDialog):
             return self.default_timeout
         saved = self.original and self.original.get("action") == action
         return 0 if saved else CONDITION_WAIT  # a saved one without it checks once
+
+    def _usual_wait_limit(self) -> float:
+        """The time to show for a tap that does not say how long it waits."""
+        original = self.original or {}
+        if original.get("action") in TAPS:
+            return original.get("wait_limit", 0)  # one without it checks once
+        return self.default_timeout
 
     def _limit_timeout(self) -> None:
         condition = self.action.currentText() == "condition"
@@ -288,8 +308,9 @@ class StepEditor(QDialog):
                 "threshold",
                 "roi",
                 "timeout",
+                "wait_limit",
             },
-            "tap": {"state", "next_state", "timeout", "x", "y"},
+            "tap": {"state", "next_state", "timeout", "wait_limit", "x", "y"},
             "swipe": {
                 "state",
                 "next_state",
@@ -385,6 +406,8 @@ class StepEditor(QDialog):
             if next_state := self._reference(self.next_state):
                 data["expected_next"] = next_state
             data["timeout"] = self._number("timeout", self.timeout)
+        if action in TAPS:
+            data["wait_limit"] = self._number("wait_limit", self.wait_limit)
         if action == "wait_for":
             data.update(
                 timeout=self._number("timeout", self.timeout),

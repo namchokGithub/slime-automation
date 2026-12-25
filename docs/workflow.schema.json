@@ -662,6 +662,14 @@
           "title": "Timeout",
           "type": "number"
         },
+        "wait_limit": {
+          "default": 0,
+          "description": "Seconds to wait for the required screen and the target before the tap; 0 checks the screen once.",
+          "maximum": 3600,
+          "minimum": 0,
+          "title": "Wait Limit",
+          "type": "number"
+        },
         "action": {
           "const": "tap",
           "title": "Action",
@@ -767,6 +775,14 @@
           "exclusiveMinimum": 0,
           "maximum": 3600,
           "title": "Timeout",
+          "type": "number"
+        },
+        "wait_limit": {
+          "default": 0,
+          "description": "Seconds to wait for the required screen and the target before the tap; 0 checks the screen once.",
+          "maximum": 3600,
+          "minimum": 0,
+          "title": "Wait Limit",
           "type": "number"
         },
         "action": {

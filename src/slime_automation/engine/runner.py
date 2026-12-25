@@ -451,6 +451,7 @@ class WorkflowRunner:
                 if not dry_run:
                     self._send_unchecked(step, serial, deadline)
             elif isinstance(step, (Tap, TapTemplate, Swipe)):
+                give_up = time.monotonic() + getattr(step, "wait_limit", 0)
                 while True:
                     self._check(serial, deadline)
                     with self.control:
@@ -493,6 +494,14 @@ class WorkflowRunner:
                             if isinstance(step, TapTemplate)
                             else None
                         )
+                    ready = state is not None and (
+                        target is not None or not isinstance(step, TapTemplate)
+                    )
+                    remaining = give_up - time.monotonic()
+                    if not ready and remaining > 0:
+                        # The last wait is shorter, so there is a check at the limit.
+                        self._wait(min(self.poll_interval, remaining), serial, deadline)
+                        continue
                     self._check(serial, deadline)
                     with self.control:
                         if self.paused or self.pause_epoch != epoch:

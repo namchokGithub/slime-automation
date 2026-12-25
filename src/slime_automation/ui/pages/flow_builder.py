@@ -924,7 +924,13 @@ class FlowBuilderPage(QWidget):
         self.threshold.setRange(0.8, 1.0)
         self.threshold.setSingleStep(0.01)
         self.threshold.setValue(0.8)
-        for spin in (self.step_timeout, self.threshold):
+        self.tap_wait = QDoubleSpinBox()
+        self.tap_wait.setLocale(QLocale.c())
+        self.tap_wait.setRange(0, 3600)
+        self.tap_wait.setDecimals(1)
+        self.tap_wait.setSuffix(" s")
+        self.tap_wait.setSpecialValueText("Check once")
+        for spin in (self.tap_wait, self.step_timeout, self.threshold):
             spin.setMinimumWidth(110)
         self.problem_label = QLabel()
         self.problem_label.setObjectName("stepProblem")
@@ -955,7 +961,7 @@ class FlowBuilderPage(QWidget):
         settings.addWidget(self.no_check_hint)
         self.nested_tap_hint = QLabel(
             "This tap looks at the screen once. If the screen needs time to load, "
-            "add Wait for Image before it."
+            "set Wait up to in Advanced settings."
         )
         self.nested_tap_hint.setObjectName("hint")
         self.nested_tap_hint.setWordWrap(True)
@@ -1005,12 +1011,19 @@ class FlowBuilderPage(QWidget):
         limits = QGridLayout()
         limits.setHorizontalSpacing(12)
         limits.setVerticalSpacing(8)
+        self.tap_wait_label = QLabel("Wait up to")
         self.step_timeout_label = QLabel("Wait up to")
-        limits.addWidget(self.step_timeout_label, 0, 0)
-        limits.addWidget(self.step_timeout, 0, 1)
         self.threshold_label = QLabel("Threshold")
-        limits.addWidget(self.threshold_label, 1, 0)
-        limits.addWidget(self.threshold, 1, 1)
+        for line, (label, field) in enumerate(
+            (
+                (self.tap_wait_label, self.tap_wait),
+                (self.step_timeout_label, self.step_timeout),
+                (self.threshold_label, self.threshold),
+            )
+        ):
+            label.setBuddy(field)
+            limits.addWidget(label, line, 0)
+            limits.addWidget(field, line, 1)
         advanced.addLayout(limits)
         self.advanced_box.hide()
         settings.addWidget(self.advanced_box)
@@ -1126,6 +1139,7 @@ class FlowBuilderPage(QWidget):
             self.flow_choice,
             self.repeat_count,
             self.condition_wait,
+            self.tap_wait,
             self.repeat_button,
             self.nested_edit_button,
             self.nested_add_button,
@@ -2450,7 +2464,8 @@ class FlowBuilderPage(QWidget):
             setting("threshold", lambda value: round(value, 2))
         )
         self.repeat_count.valueChanged.connect(setting("count"))
-        self.condition_wait.valueChanged.connect(setting("wait_limit"))
+        for field in (self.condition_wait, self.tap_wait):
+            field.valueChanged.connect(setting("wait_limit"))
         self.key_choice.currentIndexChanged.connect(
             setting("key", self.key_choice.itemData)
         )
@@ -2469,6 +2484,7 @@ class FlowBuilderPage(QWidget):
             self.flow_choice,
             self.repeat_count,
             self.condition_wait,
+            self.tap_wait,
             self.step_timeout,
             self.threshold,
         ):
@@ -2565,6 +2581,7 @@ class FlowBuilderPage(QWidget):
             self.repeat_count.setValue(step.count)
             self.step_timeout.setValue(step.timeout)
             self.condition_wait.setValue(step.wait_limit)
+            self.tap_wait.setValue(step.wait_limit)
             self.threshold.setValue(step.threshold)
             self.check_other.setChecked(self._checks_other(step, self._step_images()))
             self.has_next.setChecked(step.has_next)
@@ -2600,17 +2617,18 @@ class FlowBuilderPage(QWidget):
         """Show only the settings that the action needs."""
         kind = step.kind
         taps, has_image = kind in TAP_KINDS, kind in IMAGE_KINDS
-        # A nested tap does not wait for its target, only for the next screen.
+        # A nested tap has one time for its target and one for the next screen.
         nested_tap = taps and self._is_nested()
         shows_timeout = kind != "condition" and (not nested_tap or step.has_next)
         self.step_timeout_label.setText(
-            "Wait for next screen" if nested_tap else "Wait up to"
+            "Next screen" if nested_tap else "Wait up to"
         )
         for widgets, shown in (
             ((self.key_label, self.key_choice), kind == "press_key"),
             ((self.no_check_hint,), kind in UNCHECKED_KINDS),
             ((self.condition_box,), kind == "condition"),
-            ((self.nested_tap_hint,), nested_tap),
+            ((self.nested_tap_hint,), nested_tap and not step.wait_limit),
+            ((self.tap_wait_label, self.tap_wait), nested_tap),
             ((self.step_timeout_label, self.step_timeout), shows_timeout),
             (
                 (self.threshold_label, self.threshold),
@@ -2689,11 +2707,16 @@ class FlowBuilderPage(QWidget):
             changes.append("screen check")
         if taps and self.has_next.isChecked():
             changes.append("next screen")
+        nested_tap = not self.tap_wait.isHidden()
+        if nested_tap and self.tap_wait.value() != DEFAULT_WAIT:
+            time = self.tap_wait.value()
+            changes.append(f"wait {time:g} s" if time else "checks once")
         if (
             not self.step_timeout.isHidden()
             and self.step_timeout.value() != DEFAULT_WAIT
         ):
-            changes.append(f"wait {self.step_timeout.value():g} s")
+            waits_for = "wait for next screen" if nested_tap else "wait"
+            changes.append(f"{waits_for} {self.step_timeout.value():g} s")
         if (
             not self.threshold.isHidden()
             and round(self.threshold.value(), 2) != SCREEN_THRESHOLD
@@ -2856,7 +2879,7 @@ class FlowBuilderPage(QWidget):
             number=0,
             kind=kind,
             count=2,
-            wait_limit=CONDITION_WAIT if kind == "condition" else 0.0,
+            wait_limit=self._new_wait(kind, nested=True),
         )
 
         def add(new: VisualStep) -> bool:
@@ -2939,6 +2962,13 @@ class FlowBuilderPage(QWidget):
         path = self.step_list.path()
         return len(path) > 1 and isinstance(path[-1], int)
 
+    @staticmethod
+    def _new_wait(kind: str, *, nested: bool) -> float:
+        """The `wait_limit` of a step that gets this action."""
+        if kind == "condition":
+            return CONDITION_WAIT
+        return DEFAULT_WAIT if nested and kind in TAP_KINDS else 0.0
+
     def _nested_settings(self, data: dict) -> VisualStep | None:
         """A nested step for the settings, unless they cannot show its values."""
         step = nested_visual(data)
@@ -2955,10 +2985,14 @@ class FlowBuilderPage(QWidget):
                 (self.threshold, step.threshold),
             ],
             "tap_image": [
+                (self.tap_wait, step.wait_limit),
                 (self.step_timeout, step.timeout),
                 (self.threshold, step.threshold),
             ],
-            "tap_point": [(self.step_timeout, step.timeout)],
+            "tap_point": [
+                (self.tap_wait, step.wait_limit),
+                (self.step_timeout, step.timeout),
+            ],
         }.get(step.kind, [])
         fits = all(
             field.minimum() <= value <= field.maximum()
@@ -3173,7 +3207,8 @@ class FlowBuilderPage(QWidget):
         step.roi = step.point = None
         step.has_check = both_tap and separate
         step.has_next = both_tap and step.has_next
-        step.wait_limit = CONDITION_WAIT if kind == "condition" else 0.0
+        if not both_tap:
+            step.wait_limit = self._new_wait(kind, nested=self._is_nested())
         step.then_steps, step.else_steps, step.repeat_steps = [], [], []
         if kind not in IMAGE_KINDS:
             return
@@ -3398,7 +3433,7 @@ class FlowBuilderPage(QWidget):
                 number=self._new_number(),
                 kind=kind,
                 count=2,
-                wait_limit=CONDITION_WAIT if kind == "condition" else 0.0,
+                wait_limit=self._new_wait(kind, nested=False),
             )
         except ValueError as exc:
             self._warn(str(exc))

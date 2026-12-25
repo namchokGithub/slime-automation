@@ -61,13 +61,33 @@ class Guarded(Step):
     timeout: Seconds = 30
 
 
-class Tap(Guarded):
+class GuardedTap(Guarded):
+    wait_limit: float = Field(
+        default=0,
+        ge=0,
+        le=3600,
+        allow_inf_nan=False,
+        description=(
+            "Seconds to wait for the required screen and the target before the tap; "
+            "0 checks the screen once."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def omit_default_enabled(self, handler) -> dict:
+        data = super().omit_default_enabled(handler)
+        if data.get("wait_limit") == 0:
+            del data["wait_limit"]
+        return data
+
+
+class Tap(GuardedTap):
     action: Literal["tap"]
     x: Coordinate
     y: Coordinate
 
 
-class TapTemplate(Guarded):
+class TapTemplate(GuardedTap):
     action: Literal["tap_template"]
     template: Identifier
     roi: list[Coordinate] | None = Field(default=None, min_length=4, max_length=4)

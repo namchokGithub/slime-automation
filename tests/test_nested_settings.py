@@ -151,17 +151,16 @@ def test_typing_a_name_is_one_undo_and_keeps_the_field(branch):
     assert branch.step_list.path() == (*THEN, 0)
 
 
-def test_a_nested_tap_does_not_offer_a_wait_that_it_does_not_do(branch):
+def test_a_nested_tap_has_its_own_time_for_the_next_screen(branch):
     branch._clicked(430, 320)
     branch.add_step("tap_image")
     assert branch.step_timeout.isHidden()
-    assert not branch.nested_tap_hint.isHidden()
     assert branch.role_buttons["target"].isHidden()
     branch.has_next.click()
     assert not branch.step_timeout.isHidden()
-    assert branch.step_timeout_label.text() == "Wait for next screen"
+    assert branch.step_timeout_label.text() == "Next screen"
     branch.step_list.setCurrentRow(0)
-    assert branch.nested_tap_hint.isHidden() and branch.form_button.isHidden()
+    assert branch.tap_wait.isHidden() and branch.form_button.isHidden()
     assert not branch.role_buttons["target"].isHidden()
 
 

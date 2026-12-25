@@ -75,7 +75,8 @@ class VisualStep:
     workflow: str = ""
     key: str = "BACK"
     enabled: bool = True
-    # Only for a condition, which takes the Else branch at the end of this time.
+    # For a condition, which takes the Else branch at the end of this time, and for a
+    # nested tap. A main tap has a `wait_for` step before it instead.
     wait_limit: float = 0.0
 
     @property
@@ -421,6 +422,7 @@ def nested_visual(data: dict) -> VisualStep | None:
     else:
         step.timeout = data.get("timeout", 30.0)
     if kind in ("tap_image", "tap_point"):
+        step.wait_limit = data.get("wait_limit", 0.0)
         if kind == "tap_image":
             step.has_check = state != template
         else:
@@ -474,6 +476,7 @@ def nested_data(step: VisualStep, old: dict) -> dict:
         if step.kind == "tap_image" and not step.has_check:
             state = step.refs.get("target")
         choose("expected_state", state)
+        choose("wait_limit", step.wait_limit or None)
         put(
             "expected_next",
             step.refs.get("next", "") if step.has_next else None,
@@ -752,6 +755,7 @@ def _parse_pair(flow_id: str, number: int, wait, tap) -> VisualStep | None:
         and wait.retry_limit == 0
         and wait.timeout == tap.timeout
         and wait.enabled == tap.enabled
+        and not getattr(tap, "wait_limit", 0)  # only nested taps show this time
     ):
         return None
     has_next = tap.expected_next is not None
