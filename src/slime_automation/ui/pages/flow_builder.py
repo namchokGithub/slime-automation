@@ -257,6 +257,21 @@ class FitCropView(CropView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.fit_mode = True
+        self.hand = False
+
+    def set_hand(self, on: bool) -> None:
+        """Let the left button move the image instead of drawing on it."""
+        self.hand = on
+        self._show_cursor()
+
+    def _show_cursor(self) -> None:
+        if self.panning:
+            shape = Qt.CursorShape.ClosedHandCursor
+        elif self.hand:
+            shape = Qt.CursorShape.OpenHandCursor
+        else:
+            shape = Qt.CursorShape.ArrowCursor
+        self.viewport().setCursor(shape)
 
     def _fit(self) -> None:
         self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
@@ -277,9 +292,31 @@ class FitCropView(CropView):
             step = target / current
             self.scale(step, step)
 
+    def mousePressEvent(self, event) -> None:
+        if self.hand and event.button() == Qt.MouseButton.LeftButton:
+            self.origin = self.last = event.position().toPoint()
+            self.panning = True
+        else:
+            super().mousePressEvent(event)
+        self._show_cursor()
+
     def mouseReleaseEvent(self, event) -> None:
+        self._release(event)
+        self._show_cursor()
+
+    def _release(self, event) -> None:
         point = event.position().toPoint()
         moved = (point - self.origin).manhattanLength()
+        if (
+            self.panning
+            and not self.dragging
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self.panning = False
+            if moved < QApplication.startDragDistance():
+                position = self.mapToScene(point)
+                self.clicked.emit(int(position.x()), int(position.y()))
+            return
         if self.dragging and moved < QApplication.startDragDistance():
             self.dragging = False
             self.band.hide()
@@ -568,11 +605,18 @@ class FlowBuilderPage(QWidget):
         for role, label in ROLE_LABELS.items():
             self.draw_role.addItem(f"{label} (this step)", role)
         self.draw_role.setMinimumWidth(110)
-        draw_label = QLabel("Drag draws")
+        draw_label = QLabel("Draw")
         draw_label.setObjectName("hint")
         draw_row.addWidget(draw_label)
         draw_row.addWidget(self.draw_role)
         draw_row.addStretch()
+        self.hand_button = QPushButton("Hand")
+        self.hand_button.setCheckable(True)
+        self.hand_button.setToolTip(
+            "Drag to move the image. The middle mouse button always does this."
+        )
+        self.hand_button.setFixedWidth(50)
+        self.hand_button.toggled.connect(self._set_hand)
         self.zoom_out_button = QPushButton("−")
         self.zoom_out_button.setToolTip("Zoom out")
         self.zoom_out_button.setFixedWidth(34)
@@ -588,6 +632,7 @@ class FlowBuilderPage(QWidget):
         self.zoom_100_button.setFixedWidth(56)
         self.zoom_100_button.clicked.connect(self._zoom_100)
         for button in (
+            self.hand_button,
             self.zoom_out_button,
             self.zoom_in_button,
             self.zoom_fit_button,
@@ -596,6 +641,7 @@ class FlowBuilderPage(QWidget):
             button.setObjectName("zoomButton")
             button.setAccessibleName(button.toolTip() or button.text())
             draw_row.addWidget(button)
+        self.hand_button.setAccessibleName("Hand")
         image_box.addLayout(draw_row)
         self.image_area = QVBoxLayout()
         self.image_placeholder = QLabel(
@@ -1473,6 +1519,7 @@ class FlowBuilderPage(QWidget):
             self.view.deleteLater()
         self.image_placeholder.hide()
         self.view = FitCropView(to_qimage(image))
+        self.view.set_hand(self.hand_button.isChecked())
         self.view.selection_item.setVisible(False)
         self.view.selection.connect(
             lambda rect: self._dragged(
@@ -1484,6 +1531,10 @@ class FlowBuilderPage(QWidget):
         self.button_items: list = []
         self._refresh_screens()
         self._refresh_buttons()
+
+    def _set_hand(self, on: bool) -> None:
+        if self.view is not None:
+            self.view.set_hand(on)
 
     def _zoom(self, factor: float) -> None:
         if self.view is not None:

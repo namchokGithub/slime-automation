@@ -83,8 +83,8 @@ Run also has **Import** and **Export** under its flow list. There, **Export** wr
 A Screen is a saved device screenshot. A Button is a named area on a Screen. Any flow with the same resolution can use them.
 
 1. Select a saved Screen, or use **Capture** or **Open…**. The app compares a new image with the saved Screens of the same resolution and selects the one it recognizes. A Screen is recognized by its marker, or by all of its Buttons if it has no marker. If the choice is wrong, select **New Screen from this image**.
-2. With **Drag draws** set to **New Button**, drag over a button and name it. The first Button also saves the Screen.
-3. Click a Button, or choose it in **Target**, then add the step. **Target** lists the Buttons on the current Screen. For a selected step it first shows the target that the step uses now. To use a Button for the screen check or the next screen, change **Drag draws** first. The Button can be on another Screen.
+2. With **Draw** set to **New Button**, drag over a button and name it. The first Button also saves the Screen.
+3. Click a Button, or choose it in **Target**, then add the step. **Target** lists the Buttons on the current Screen. For a selected step it first shows the target that the step uses now. To use a Button for the screen check or the next screen, change **Draw** first. The Button can be on another Screen.
 
 **Edit Button > Use as this Screen's marker** sets the area that proves the game is on this Screen. New steps that tap another Button on the Screen then check for the marker.
 
@@ -94,7 +94,7 @@ A step that uses a Button stores the Button key, such as `btn_0123456789ab`, ins
 
 If the game's appearance changes, capture the screen again and use **Edit Screen > Replace saved image with this one**. Then redraw the Buttons that changed.
 
-The other **Drag draws** options create an image for one step only.
+The other **Draw** options create an image for one step only.
 
 ### Step images and settings
 
@@ -104,7 +104,7 @@ The other **Drag draws** options create an image for one step only.
 
 An optional next-screen image becomes `expected_next`. An optional step name is stored as `name` on the tap, wait, or condition step. Images for one step only are named `<flow_id>__sNN_<target|check|next>` with category equal to the flow ID; Save deletes only templates in that category that the flow no longer uses, and refuses names already used by templates outside the flow. Steps not made in Flow Builder are kept unchanged and shown as locked rows. A flow can have at most 99 builder steps. The runner checks screens at a fixed 0.80, so the Flow Builder threshold range is 0.80–1.00. Flow IDs are limited to 64 characters so template names fit the 80-character identifier limit.
 
-Drag steps in the list, or use **Up** and **Down**, to reorder them. **Update selected step** replaces only the images you redraw and keeps the others. Zoom the screenshot with the zoom buttons or Ctrl and the mouse wheel.
+Drag steps in the list, or use **Up** and **Down**, to reorder them. **Update selected step** replaces only the images you redraw and keeps the others. Zoom the screenshot with the zoom buttons or Ctrl and the mouse wheel. To move a zoomed screenshot, turn on **Hand** and drag it, or drag with the middle mouse button at any time. While **Hand** is on, a drag does not draw, but a click still picks a Button.
 
 Loaded images are normalized in memory to the device resolution entered or fetched with **Use device size** (remembered as `target_resolution` in `preferences.json`). Captures from the device are already native. The first box you add to a flow records that resolution in the flow, and the flow then rejects boxes from screenshots of another size. Opening a flow restores its resolution as the target size. A flow saved before this check existed shows a warning when opened. Redraw one of its steps and save to record the resolution. JPG input is accepted but may match less reliably.
 

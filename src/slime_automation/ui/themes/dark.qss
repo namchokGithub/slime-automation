@@ -151,6 +151,7 @@ QWidget#runControls QLabel#runState[tone="neutral"], QWidget#runActivity QLabel#
 QWidget#runControls QLabel#runState[tone="error"], QWidget#runActivity QLabel#runState[tone="error"] { background: #442936; color: #FFBDCA; }
 QPushButton#connectionButton[connected="true"] { color: #8CE3BC; }
 QPushButton#zoomButton { padding-left: 0; padding-right: 0; }
+QPushButton#zoomButton:checked { background: #2B425A; border-color: #8FCEFF; }
 
 QScrollArea#runSteps, QWidget#runStepsBody { background: #13161D; }
 QFrame#runStep { background: #1A1F29; border: 1px solid transparent; border-radius: 6px; }
