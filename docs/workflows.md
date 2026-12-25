@@ -71,6 +71,8 @@ During a run of the open flow, a green outline in the list marks the step that i
 
 ### Managing flows
 
+Click the flow name at the top to open another flow. The list shows the last changed flow first, with its ID, number of steps, and date. Type to search by name or ID, then press Enter or click. Run has the same search above **Saved flows**.
+
 The **⋯** menu beside **New flow** works on the open flow. **Duplicate**, **Export**, and **Edit JSON** save it first if it has changes.
 
 - **Rename** changes the display name and saves only that. The flow ID never changes, because other flows refer to it.

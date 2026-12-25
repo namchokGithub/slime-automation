@@ -6,8 +6,6 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -23,6 +21,7 @@ from slime_automation.engine.runner import StepProgress
 from slime_automation.storage.bundles import BundleError
 from slime_automation.storage.workflows import WorkflowEntry, WorkflowStoreError
 from slime_automation.ui.pages.flow_builder import FlowBuilderPage
+from slime_automation.ui.widgets.flow_list import ENTRY, FlowList
 from slime_automation.ui.widgets.notifications import notify
 from slime_automation.ui.widgets.run_steps import RunSteps
 
@@ -53,15 +52,10 @@ class RunPage(QWidget):
         self.build_button.clicked.connect(lambda: self.navigate.emit("Build Flow"))
         header.addWidget(self.build_button)
         library_box.addLayout(header)
-        self.flows = QListWidget()
-        self.flows.setObjectName("savedFlows")
-        self.flows.setAccessibleName("Saved flows")
+        self.flow_list = FlowList("Save a flow in Build Flow to run it here.")
+        self.flows = self.flow_list.list
         self.flows.currentItemChanged.connect(self.update_controls)
-        library_box.addWidget(self.flows, 1)
-        self.library_hint = self._label(
-            "Save a flow in Build Flow to run it here.", "hint"
-        )
-        library_box.addWidget(self.library_hint)
+        library_box.addWidget(self.flow_list, 1)
         self.import_button = QPushButton("Import…")
         self.import_button.setToolTip("Add a flow from an exported ZIP file.")
         self.import_button.clicked.connect(self.import_flow)
@@ -175,7 +169,7 @@ class RunPage(QWidget):
 
     def _entry(self) -> WorkflowEntry | None:
         item = self.flows.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        return item.data(ENTRY) if item is not None else None
 
     def refresh(self, flow_id: str | None = None) -> None:
         """Read the saved flows again; select `flow_id` or keep the selection."""
@@ -186,30 +180,19 @@ class RunPage(QWidget):
                 for entry in self.builder.workflows.list()
                 if entry.workflow is not None and not entry.builtin
             ]
-            entries.sort(
-                key=lambda entry: entry.workflow.name.casefold() if entry.workflow else ""
-            )
         except OSError as exc:
             entries = []
             notify(self, f"Cannot read workflows: {exc}", "error", status=self.activity)
         with QSignalBlocker(self.flows):
-            self.flows.clear()
-            for entry in entries:
-                workflow = entry.workflow
-                if workflow is None:
-                    continue
-                item = QListWidgetItem(workflow.name)
-                item.setToolTip(workflow.id)
-                item.setData(Qt.ItemDataRole.UserRole, entry)
-                self.flows.addItem(item)
-                if previous is not None and entry.path == previous.path:
+            self.flow_list.show_entries(entries)
+            for item in self.flow_list.rows():
+                if previous is not None and item.data(ENTRY).path == previous.path:
                     self.flows.setCurrentItem(item)
-            for row in range(self.flows.count()):
-                if self.flows.item(row).toolTip() == flow_id:
-                    self.flows.setCurrentRow(row)
+            for item in self.flow_list.rows():
+                if item.data(ENTRY).workflow.id == flow_id:
+                    self.flows.setCurrentItem(item)
             if self.flows.currentItem() is None and self.flows.count():
                 self.flows.setCurrentRow(0)
-        self.library_hint.setVisible(not self.flows.count())
         self.update_controls()
 
     def update_controls(self) -> None:
@@ -250,7 +233,7 @@ class RunPage(QWidget):
             if busy and not worker
             else "The flow checks the expected screen before sending input."
         )
-        self.flows.setEnabled(worker is None)
+        self.flow_list.setEnabled(worker is None)
         self.import_button.setEnabled(worker is None and not busy)
         self.export_button.setEnabled(
             entry is not None and worker is None and not busy
@@ -385,7 +368,7 @@ class RunPage(QWidget):
         self.refresh()
         for row in range(self.flows.count()):
             item = self.flows.item(row)
-            if item.data(Qt.ItemDataRole.UserRole).path == entry.path:
+            if item.data(ENTRY).path == entry.path:
                 self.flows.setCurrentItem(item)
         notify(self, message, level)
 

@@ -175,3 +175,10 @@ QFrame#runStep[state="running"] QLabel#runStepTitle, QFrame#runStep[state="error
 QListWidget#stepPicker::item { padding: 6px 8px; }
 QListWidget#stepPicker::item:disabled { color: #76829A; }
 QFrame#builderPane QLabel#stepProblem { color: #F5C542; font-weight: 600; }
+
+QFrame#flowPanel { background: #202735; border: 1px solid #4A566A; }
+QFrame#flowPanel QListWidget#savedFlows { background: transparent; color: #FFFFFF; padding: 0; }
+QFrame#flowPanel QListWidget#savedFlows::item { color: #FFFFFF; background: transparent; padding: 0; min-height: 0; }
+QFrame#flowPanel QListWidget#savedFlows::item:hover, QFrame#flowPanel QListWidget#savedFlows::item:selected { background: #2B425A; }
+QFrame#flowPanel QLabel { background: transparent; border: none; }
+QWidget#flowList { background: transparent; }

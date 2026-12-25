@@ -17,6 +17,7 @@ from slime_automation.engine.models import Workflow
 from slime_automation.ui.pages import flow_builder
 
 WAIT = {"id": "pause", "action": "wait", "seconds": 0.1}
+from slime_automation.ui.widgets.flow_list import NO_FLOW
 
 
 def wait_flow(page, flow_id, name=None):  # noqa: F811
@@ -181,7 +182,7 @@ def test_rename_keeps_unsaved_steps_unsaved(page):  # noqa: F811
     saved = page.workflows.read(path)
     assert (saved.name, len(saved.steps)) == ("Morning", 1)
     assert page.dirty and len(page.draft.items) == 2
-    assert page.flow_select.currentText() == "Morning · daily"
+    assert page.flow_select.currentText() == "Morning"
     assert page.save()
 
 
@@ -200,7 +201,7 @@ def test_delete_flow(page):  # noqa: F811
     page.confirm_change = lambda text: True
     page._delete_flow()
     assert not path.exists() and page.draft is None
-    assert page.flow_select.currentIndex() == 0
+    assert page.flow_select.currentText() == NO_FLOW
 
 
 def test_flow_in_use_stays_open_after_delete_is_refused(page):  # noqa: F811

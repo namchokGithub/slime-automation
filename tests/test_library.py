@@ -5,6 +5,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 from test_flow_builder_page import png
 from test_flow_builder_screens import home, page  # noqa: F401
@@ -146,9 +147,9 @@ def test_build_flow_lists_files_it_cannot_read(page):  # noqa: F811
     page.workflows.directory.mkdir(parents=True, exist_ok=True)
     (page.workflows.directory / "broken.json").write_text("{}")
     page.refresh()
-    index = page.flow_select.findText("broken.json (cannot be read)")
-    assert index > 0
-    assert not page.flow_select.model().item(index).isEnabled()
+    (item,) = page.flow_select.flows.rows()
+    assert item.text() == "broken.json" and item.toolTip()
+    assert not item.flags() & Qt.ItemFlag.ItemIsEnabled
 
 
 @pytest.mark.parametrize("width", [960, 1180])

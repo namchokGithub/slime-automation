@@ -199,7 +199,7 @@ def test_run_exports_the_selected_flow_and_imports_it_elsewhere(
     window.flow_builder_page.save()
     window._navigate("Run")
     run = window.run_page
-    run.flows.setCurrentRow(0)
+    run.flows.setCurrentRow(1)  # Weekly was saved last and comes first
     assert run.flows.currentItem().text() == "Daily"
     pick_file(monkeypatch, "getSaveFileName", tmp_path / "daily")
     run.export_button.click()
@@ -219,7 +219,7 @@ def test_run_exports_the_selected_flow_and_imports_it_elsewhere(
     # An unsaved flow in Build Flow is neither replaced nor saved.
     assert builder.draft.flow_id == "mine"
     assert builder.dirty
-    assert builder.flow_select.findText("Daily", Qt.MatchFlag.MatchContains) >= 0
+    assert "Daily" in [row.text() for row in builder.flow_select.flows.rows()]
     other.close()
 
 

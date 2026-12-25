@@ -149,6 +149,7 @@ from slime_automation.ui.pages.settings import (
     read_target_resolution,
     write_target_resolution,
 )
+from slime_automation.ui.widgets.flow_list import FlowPicker
 from slime_automation.ui.widgets.notifications import Level, notify, strip_paths
 from slime_automation.ui.widgets.step_list import StepList, StepPath, StepRow
 from slime_automation.vision.matching import MatchError
@@ -199,7 +200,6 @@ ACTIONS = {
     "repeat": "Repeat",
     "run_flow": "Run Flow",
 }
-UNSAVED_FLOW_DATA = "__unsaved__"
 TAP_KINDS = ("tap_image", "tap_point")
 MAX_UNDO = 100
 INPUT_ACTIONS = ("tap", "tap_template", "swipe", "tap_center", "press_key")
@@ -607,12 +607,8 @@ class FlowBuilderPage(QWidget):
         title.setObjectName("sectionTitle")
         header.addWidget(title)
         header.addSpacing(12)
-        self.flow_select = QComboBox()
-        self.flow_select.setMinimumContentsLength(10)
-        self.flow_select.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.flow_select.activated.connect(self._flow_selected)
+        self.flow_select = FlowPicker()
+        self.flow_select.chosen.connect(self._flow_chosen)
         self.new_button = QPushButton("New flow")
         self.new_button.clicked.connect(self._ask_new_flow)
         self.flow_menu_button = self._more_button(
@@ -1210,75 +1206,32 @@ class FlowBuilderPage(QWidget):
             self.refresh()
 
     def refresh(self) -> None:
-        current = self.entry_path
-        self.flow_select.clear()
-        self.flow_select.addItem("Select a flow…", None)
         try:
             local = [e for e in self.workflows.list() if not e.builtin]
         except OSError as exc:
+            self.flow_select.flows.show_entries([])
             notify(self, f"Cannot read workflows: {exc}", "error", status=self.status)
             return
-        for entry in local:
-            if entry.workflow:
-                self.flow_select.addItem(
-                    f"{entry.workflow.name} · {entry.workflow.id}", str(entry.path)
-                )
-        for entry in local:
-            if not entry.workflow:
-                self.flow_select.addItem(f"{entry.path.name} (cannot be read)")
-                row = self.flow_select.count() - 1
-                self.flow_select.setItemData(
-                    row, entry.error, Qt.ItemDataRole.ToolTipRole
-                )
-                self.flow_select.model().item(row).setEnabled(False)
+        if self.entry_path is not None and not self.entry_path.exists():
+            # Deleted on another page. Keep the draft so it can be saved again.
+            self.entry_path = None
+            self.expected = None
+            self.dirty = True
+        self.flow_select.flows.show_entries(local, self.entry_path)
         self._refresh_flow_choice(self.flow_choice.currentData())
-        if self.draft is not None and current is None:
-            self._show_unsaved_in_select()
-        elif current is not None:
-            index = self.flow_select.findData(str(current))
-            if index >= 0:
-                self.flow_select.setCurrentIndex(index)
-            elif not current.exists():
-                # Deleted on another page. Keep the draft so it can be saved again.
-                self.entry_path = None
-                self.expected = None
-                self.dirty = True
-                self._show_unsaved_in_select()
+        self._show_open_flow()
 
-    def _show_unsaved_in_select(self) -> None:
+    def _show_open_flow(self) -> None:
+        """Name the open flow in the toolbar."""
         if self.draft is None:
+            self.flow_select.show_text()
             return
-        label = f"{self.draft.name} · {self.draft.flow_id} (unsaved)"
-        index = self.flow_select.findData(UNSAVED_FLOW_DATA)
-        if index >= 0:
-            self.flow_select.setItemText(index, label)
-        else:
-            self.flow_select.insertItem(1, label, UNSAVED_FLOW_DATA)
-            index = 1
-        self.flow_select.setCurrentIndex(index)
+        unsaved = " (unsaved)" if self.entry_path is None else ""
+        self.flow_select.show_text(f"{self.draft.name}{unsaved}", self.draft.flow_id)
 
-    def _remove_unsaved_from_select(self) -> None:
-        index = self.flow_select.findData(UNSAVED_FLOW_DATA)
-        if index >= 0:
-            self.flow_select.removeItem(index)
-
-    def _flow_selected(self, index: int) -> None:
-        path = self.flow_select.itemData(index)
-        if not path or path == UNSAVED_FLOW_DATA:
-            return
-        if Path(path) != self.entry_path:
-            self.open_flow(Path(path))
-            if self.entry_path != Path(path):
-                self._restore_flow_selection()
-
-    def _restore_flow_selection(self) -> None:
-        if self.entry_path is not None:
-            index = self.flow_select.findData(str(self.entry_path))
-        elif self.draft is not None:
-            index = self.flow_select.findData(UNSAVED_FLOW_DATA)
-        else:
-            index = 0
-        self.flow_select.setCurrentIndex(max(index, 0))
+    def _flow_chosen(self, entry: WorkflowEntry) -> None:
+        if entry.path != self.entry_path:
+            self.open_flow(entry.path)
 
     def _ask_discard(self) -> bool:
         answer = QMessageBox.question(
@@ -1347,7 +1300,7 @@ class FlowBuilderPage(QWidget):
         self.dirty = True
         self._clear_undo()
         self.flow_timeout.setValue(self.draft.timeout)
-        self._show_unsaved_in_select()
+        self.refresh()
         self._render_steps()
         notify(
             self,
@@ -1373,10 +1326,7 @@ class FlowBuilderPage(QWidget):
         self._clear_undo()
         self.unused_button = None
         self.flow_timeout.setValue(self.draft.timeout)
-        self._remove_unsaved_from_select()
-        index = self.flow_select.findData(str(path))
-        if index >= 0:
-            self.flow_select.setCurrentIndex(index)
+        self.refresh()
         self._render_steps()
         if self.draft.resolution is not None:
             self.set_target_resolution(self.draft.resolution)

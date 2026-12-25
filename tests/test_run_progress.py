@@ -162,7 +162,7 @@ def test_choosing_another_flow_clears_the_last_result(run):
     builder.save()
     page.refresh()
     assert states(page) == ["success"] * 3
-    page.flows.setCurrentRow(1)
+    page.flows.setCurrentRow(0)  # the flow that was saved last
     assert states(page) == ["pending"]
     assert page.result.text() == "Idle"
     assert page.elapsed.text() == ""

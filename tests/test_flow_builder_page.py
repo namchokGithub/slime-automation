@@ -328,7 +328,7 @@ def test_new_flow_dialog_shows_inline_warning_and_updates_select(page):
     assert dialog.flow_name == "Predator Run"
 
     page.new_flow(dialog.flow_id, dialog.flow_name)
-    assert "Predator Run · predator_run (unsaved)" in page.flow_select.currentText()
+    assert page.flow_select.currentText() == "Predator Run (unsaved)"
 
 
 def test_delete_button_confirms_and_zoom_controls_work(page):
