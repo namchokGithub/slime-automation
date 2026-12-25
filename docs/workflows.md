@@ -51,13 +51,13 @@ A **Condition** step checks the screen once and does not wait for the image. If 
 
 A **Repeat** step runs the steps inside it a set number of times. Edit them with the same step editor as **Then** and **Else**. It needs at least one step.
 
-A **Run Flow** step runs another saved flow, so one flow can combine several. The list leaves out flows that would call the open flow again. The other flow runs as it was last saved. Its time counts toward the time limit of the flow that runs it, so raise **Time limit** for a combined flow. All flows in one run must have the same resolution.
+A **Run Flow** step runs another saved flow, so one flow can combine several. The list leaves out flows that would call the open flow again. The other flow runs as it was last saved. Its time counts toward the time limit of the flow that runs it, so raise **Time limit** in **⋯ > Flow settings** for a combined flow. All flows in one run must have the same resolution.
 
 ### Copying steps
 
-**Duplicate** copies the selected step below itself, with its own images and settings. It also works before the flow is saved.
+**Duplicate** in the right-click menu of a step (Ctrl+D) copies it below itself, with its own images and settings. It also works before the flow is saved.
 
-**Add from flow…** under the step list copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
+**Add from flow…** above the step list copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
 
 - A Button stays shared: moving it later updates every flow that uses it. Its step searches only the area around the Button's position, so a **Next** or **OK** button in another place needs a Button of its own.
 - An image that was drawn for one step is copied, also when it is used inside a condition or repeat. The copy belongs to the open flow.
@@ -65,7 +65,7 @@ A **Run Flow** step runs another saved flow, so one flow can combine several. Th
 
 ### Managing flows
 
-**Edit Flow** works on the open flow. **Duplicate**, **Export**, and **Edit JSON** save it first if it has changes.
+The **⋯** menu beside **New flow** works on the open flow. **Duplicate**, **Export**, and **Edit JSON** save it first if it has changes.
 
 - **Rename** changes the display name and saves only that. The flow ID never changes, because other flows refer to it.
 - **Duplicate** copies the flow and the images that belong to it. The copy uses the same Screens and Buttons.
@@ -83,8 +83,8 @@ Run also has **Import** and **Export** under its flow list. There, **Export** wr
 A Screen is a saved device screenshot. A Button is a named area on a Screen. Any flow with the same resolution can use them.
 
 1. Select a saved Screen, or use **Capture** or **Open…**. The app compares a new image with the saved Screens of the same resolution and selects the one it recognizes. A Screen is recognized by its marker, or by all of its Buttons if it has no marker. If the choice is wrong, select **New Screen from this image**.
-2. With **Draw** set to **New Button**, drag over a button and name it. The first Button also saves the Screen.
-3. Click a Button, or choose it in **Target**, then add the step. **Target** lists the Buttons on the current Screen. For a selected step it first shows the target that the step uses now. To use a Button for the screen check or the next screen, change **Draw** first. The Button can be on another Screen.
+2. With **Draw target**, drag over a button and name it. The first Button also saves the Screen.
+3. Click a Button, or choose it in **Target**, then add the step. **Target** lists the Buttons on the current Screen. For a selected step it first shows the target that the step uses now. To use a Button for the screen check or the next screen, click **Draw** beside that setting in **Advanced settings**, then click the Button. The Button can be on another Screen.
 
 **Edit Button > Use as this Screen's marker** sets the area that proves the game is on this Screen. New steps that tap another Button on the Screen then check for the marker.
 
@@ -92,9 +92,9 @@ A step that uses a Button stores the Button key, such as `btn_0123456789ab`, ins
 
 **Redraw area** changes a Button's position and image after listing the flows that use it, and updates the positions in those flows. If a flow cannot be updated, the Button keeps its old position. Redraw it again to retry. Renaming does not affect flows. You cannot delete a Button or its Screen while a saved flow or the open flow uses it.
 
-If the game's appearance changes, capture the screen again and use **Edit Screen > Replace saved image with this one**. Then redraw the Buttons that changed.
+If the game's appearance changes, capture the screen again and use **⋯ > Replace saved image with this one** above the screenshot. Then redraw the Buttons that changed.
 
-The other **Draw** options create an image for one step only.
+The **Draw** buttons in **Advanced settings** can also create an image for one step only: click one, then drag over the area. Each click draws one area.
 
 ### Step images and settings
 
@@ -104,8 +104,8 @@ The other **Draw** options create an image for one step only.
 
 An optional next-screen image becomes `expected_next`. An optional step name is stored as `name` on the tap, wait, or condition step. Images for one step only are named `<flow_id>__sNN_<target|check|next>` with category equal to the flow ID; Save deletes only templates in that category that the flow no longer uses, and refuses names already used by templates outside the flow. Steps not made in Flow Builder are kept unchanged and shown as locked rows. A flow can have at most 99 builder steps. The runner checks screens at a fixed 0.80, so the Flow Builder threshold range is 0.80–1.00. Flow IDs are limited to 64 characters so template names fit the 80-character identifier limit.
 
-Drag steps in the list, or use **Up** and **Down**, to reorder them. **Update selected step** replaces only the images you redraw and keeps the others. Zoom the screenshot with the zoom buttons or Ctrl and the mouse wheel. To move a zoomed screenshot, turn on **Hand** and drag it, or drag with the middle mouse button at any time. While **Hand** is on, a drag does not draw, but a click still picks a Button.
+Drag steps in the list, or use Alt+Up and Alt+Down, to reorder them. Right-click a step to duplicate, move, or delete it. **Update selected step** replaces only the images you redraw and keeps the others. Zoom the screenshot with the zoom buttons or Ctrl and the mouse wheel. To move a zoomed screenshot, choose **Select** and drag it, or drag with the middle mouse button at any time. A click picks a Button with either tool.
 
-Loaded images are normalized in memory to the device resolution entered or fetched with **Use device size** (remembered as `target_resolution` in `preferences.json`). Captures from the device are already native. The first box you add to a flow records that resolution in the flow, and the flow then rejects boxes from screenshots of another size. Opening a flow restores its resolution as the target size. A flow saved before this check existed shows a warning when opened. Redraw one of its steps and save to record the resolution. JPG input is accepted but may match less reliably.
+Loaded images are normalized in memory to the device resolution (remembered as `target_resolution` in `preferences.json`). It comes from captures, saved Screens, and the open flow. When it is not known, Build Flow reads it from the selected device, or asks for it and suggests the size of the image. Click the size under the screenshot to change it. Captures from the device are already native. The first box you add to a flow records that resolution in the flow, and the flow then rejects boxes from screenshots of another size. Opening a flow restores its resolution as the target size. A flow saved before this check existed shows a warning when opened. Redraw one of its steps and save to record the resolution. JPG input is accepted but may match less reliably.
 
-**Test selected step** runs only that step's generated steps, including the branch that matches for a condition, every round of a repeat, and the saved version of any flow it runs; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Run flow** saves first, then resolves referenced templates and sub-workflows before starting. Both send real input after a confirmation shown once per device per session. Run also uses that preflight and the same worker, confirmation, and stop controls. It executes the saved version and leaves unsaved editor changes intact. During live execution, flow editing, device changes, and dry runs are disabled.
+**Test step** runs only that step's generated steps, including the branch that matches for a condition, every round of a repeat, and the saved version of any flow it runs; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Dry run** saves the flow and checks its images on the device without sending taps or keys, so it needs no confirmation. The game stays on the same screen, so a flow with several screens stops at the first step that needs the next one. **Run flow** saves first, then resolves referenced templates and sub-workflows before starting. **Test step** and **Run flow** send real input after a confirmation shown once per device per session. Run also uses that preflight and the same worker, confirmation, and stop controls. It executes the saved version and leaves unsaved editor changes intact. During live execution, flow editing, device changes, and dry runs are disabled.

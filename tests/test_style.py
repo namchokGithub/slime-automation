@@ -98,17 +98,18 @@ def test_every_page_uses_the_same_page_and_surface_colours(theme):
         if name not in ("Run", "Build Flow")
     }
     pages["Run"] = colour("Run", window.run_page.findChild(QWidget, "runStageBody"))
-    pages["Build Flow"] = colour("Build Flow", builder.findChild(QWidget, "builderCanvas"))
+    canvas = colour("Build Flow", builder.findChild(QWidget, "builderCanvas"))
     surfaces = {
         "bar": colour("Run", window.workspace_bar),
         "flow list": colour("Run", window.run_page.findChild(QWidget, "runLibrary")),
         "activity": colour("Run", window.run_page.findChild(QWidget, "runActivity")),
         "toolbar": colour("Build Flow", builder.findChild(QWidget, "builderToolbar")),
         "pane": colour("Build Flow", builder.findChild(QWidget, "builderPane")),
-        "status": colour("Build Flow", builder.status),
         "card": colour("Settings", window.settings_page.findChild(QWidget, "card"), 20, 5),
     }
     window.close()
     assert len(set(pages.values())) == 1, pages
     assert len(set(surfaces.values())) == 1, surfaces
     assert set(pages.values()) != set(surfaces.values())
+    # The image area of Build Flow stands apart from the panes beside it.
+    assert canvas not in {*pages.values(), *surfaces.values()}

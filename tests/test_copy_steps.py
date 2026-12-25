@@ -266,10 +266,10 @@ def test_mouse_and_keyboard_choose_a_step(page):  # noqa: F811
 
 
 def test_nothing_to_add_is_explained(page):  # noqa: F811
-    page.add_from_flow_button.click()
+    page._ask_copies()
     assert "Create or open a flow" in page.status.text()
     page.new_flow("weekly", "Weekly")
-    page.add_from_flow_button.click()
+    page._ask_copies()
     assert "No other saved flow" in page.status.text()
 
 

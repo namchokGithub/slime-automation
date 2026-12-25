@@ -1,5 +1,6 @@
 /* Fluent (Windows 11) inspired theme: light. {icons} is replaced at load time. */
-/* Page #F5F8FC, surfaces (bars, panes, cards, dialogs, menus) #EDF2F8, controls #FFFFFF. */
+/* Page #F5F8FC, surfaces (bars, panes, cards, dialogs, menus) #EDF2F8, controls #FFFFFF.
+   The Build Flow image area is #D5DFEB, so that it stands apart from the panes. */
 QWidget { background: #F5F8FC; color: #1B1B1B; font-size: 14px; }
 QToolTip { background: #EDF2F8; color: #1B1B1B; border: 1px solid #C6D1E0; border-radius: 4px; padding: 4px 8px; }
 
@@ -138,11 +139,17 @@ QWidget#runActivity { background: #EDF2F8; border-top: 1px solid #C6D1E0; }
 
 QFrame#builderToolbar, QFrame#builderPane { background: #EDF2F8; }
 QFrame#builderToolbar { border-bottom: 1px solid #C6D1E0; }
-QFrame#builderCanvas { background: #F5F8FC; }
-QFrame#builderCanvas QLabel#builderEmptyScreen { background: #F5F8FC; color: #41546E; border: 1px dashed #C6D1E0; border-radius: 6px; padding: 10px; }
+QFrame#builderCanvas { background: #D5DFEB; }
+QWidget#emptyState, QWidget#emptyState QLabel { background: transparent; }
+QWidget#builderEmptyScreen { background: transparent; border: 1px dashed #8FA1B8; border-radius: 6px; }
+QWidget#builderEmptyScreen QLabel { background: transparent; border: none; }
+QLabel#emptyTitle { font-size: 15px; font-weight: 600; }
 QWidget#builderWorkspace QSplitter::handle { width: 3px; background: #C6D1E0; }
 QWidget#builderWorkspace QSplitter::handle:hover { background: #005FB8; }
 QWidget#builderWorkspace QListWidget#stepList { background: transparent; border-color: transparent; }
+QWidget#builderWorkspace QListWidget#stepList::item { background: #FFFFFF; border: 1px solid #C6D1E0; border-radius: 6px; margin: 2px 0; padding: 8px; }
+QWidget#builderWorkspace QListWidget#stepList::item:hover { background: #E0E9F5; }
+QWidget#builderWorkspace QListWidget#stepList::item:selected { background: #D6E7FE; border-color: #005FB8; }
 QWidget#builderWorkspace QListWidget#stepList:focus { border-color: #005FB8; }
 QToolButton#disclosure { color: #005FB8; }
 QToolButton#disclosure:focus { border: 1px solid #005FB8; }
@@ -151,7 +158,12 @@ QWidget#runControls QLabel#runState[tone="neutral"], QWidget#runActivity QLabel#
 QWidget#runControls QLabel#runState[tone="error"], QWidget#runActivity QLabel#runState[tone="error"] { background: #F8E1E5; color: #852C3D; }
 QPushButton#connectionButton[connected="true"] { color: #137049; }
 QPushButton#zoomButton { padding-left: 0; padding-right: 0; }
-QPushButton#zoomButton:checked { background: #D6E7FE; border-color: #005FB8; }
+QPushButton#toolButton { padding-left: 10px; padding-right: 10px; }
+QPushButton#toolButton:checked { background: #D6E7FE; border-color: #005FB8; }
+QPushButton#moreButton { padding-left: 10px; padding-right: 10px; }
+QPushButton#moreButton::menu-indicator { image: none; width: 0; }
+QPushButton#sizeButton { background: transparent; border-color: transparent; padding: 2px 4px; color: #41546E; font-size: 12px; }
+QPushButton#sizeButton:hover, QPushButton#sizeButton:focus { border-color: #005FB8; color: #1B1B1B; }
 
 QScrollArea#runSteps, QWidget#runStepsBody { background: #F5F8FC; }
 QFrame#runStep { background: #EDF2F8; border: 1px solid transparent; border-radius: 6px; }

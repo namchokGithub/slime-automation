@@ -157,6 +157,9 @@ def test_buttons_under_the_image_are_not_clipped(window, width):  # noqa: F811
     builder = window.flow_builder_page
     window._navigate("Build Flow")
     window.resize(width, 820)
+    builder.set_target_resolution((1280, 720))
+    builder.load_image_bytes(png(1280, 720))
+    builder.new_flow("daily", "Daily")
     window.show()
     QApplication.processEvents()
     for button in (
@@ -164,6 +167,8 @@ def test_buttons_under_the_image_are_not_clipped(window, width):  # noqa: F811
         builder.capture_button,
         builder.button_menu_button,
         builder.screen_menu_button,
-        builder.device_size_button,
+        builder.size_button,
+        builder.select_tool,
+        builder.draw_tool,
     ):
         assert button.width() >= button.sizeHint().width(), button.text()

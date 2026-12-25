@@ -44,8 +44,8 @@ def position(page):  # noqa: F811
     return view.horizontalScrollBar().value(), view.verticalScrollBar().value()
 
 
-def test_hand_moves_the_image_and_draws_nothing(zoomed):
-    zoomed.hand_button.click()
+def test_select_moves_the_image_and_draws_nothing(zoomed):
+    zoomed.select_tool.click()
     assert zoomed.view.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor
     pull(zoomed, LEFT)
     assert position(zoomed) == (340, 330)
@@ -53,35 +53,35 @@ def test_hand_moves_the_image_and_draws_nothing(zoomed):
     assert zoomed.view.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor
 
 
-def test_without_hand_a_drag_draws(zoomed):
-    zoomed.hand_button.click()
-    zoomed.hand_button.click()
-    assert zoomed.view.viewport().cursor().shape() == Qt.CursorShape.ArrowCursor
+def test_draw_target_draws(zoomed):
+    zoomed.select_tool.click()
+    zoomed.draw_tool.click()
+    assert zoomed.view.viewport().cursor().shape() == Qt.CursorShape.CrossCursor
     pull(zoomed, LEFT)
     assert position(zoomed) == (300, 300)
     assert len(zoomed.drawn) == 1
 
 
-@pytest.mark.parametrize("hand", [False, True])
-def test_the_middle_button_always_moves_the_image(zoomed, hand):
-    zoomed.hand_button.setChecked(hand)
+@pytest.mark.parametrize("select", [False, True])
+def test_the_middle_button_always_moves_the_image(zoomed, select):
+    (zoomed.select_tool if select else zoomed.draw_tool).click()
     pull(zoomed, MIDDLE)
     assert position(zoomed) == (340, 330)
     assert zoomed.drawn == []
 
 
-def test_a_click_still_picks_a_button_with_the_hand(zoomed):
+def test_a_click_still_picks_a_button_with_select(zoomed):
     clicks = []
     zoomed.view.clicked.connect(lambda x, y: clicks.append((x, y)))
-    zoomed.hand_button.click()
+    zoomed.select_tool.click()
     QTest.mouseClick(zoomed.view.viewport(), LEFT, pos=QPoint(100, 80))
     assert clicks == [(200, 190)]
     pull(zoomed, LEFT)
     assert len(clicks) == 1
 
 
-def test_the_hand_stays_on_for_the_next_image(zoomed):
-    zoomed.hand_button.click()
+def test_select_stays_on_for_the_next_image(zoomed):
+    zoomed.select_tool.click()
     zoomed.load_image_bytes(png(1280, 720))
     assert zoomed.view.hand
     assert zoomed.view.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor

@@ -236,7 +236,7 @@ def test_unexpected_screen_no_tap(setup):
     assert page.last_outcome == "failed"
     assert "not detected" in page.status.text()
     assert adapter.taps == []
-    assert page.diagnostic_button.isEnabled()
+    assert not page.diagnostic_button.isHidden()
 
 
 def test_refuses_when_other_page_busy(setup):

@@ -189,9 +189,10 @@ def test_jpg_notice(page):
 
 def test_missing_target_resolution_blocks_load(page):
     page.set_target_resolution(None)
+    page.ask_size = lambda size: None
     page.load_image_bytes(png(1280, 720))
     assert page.image is None
-    assert "resolution" in page.status.text().lower()
+    assert "device size" in page.status.text()
 
 
 def test_partial_save_updates_state(page, monkeypatch):
@@ -340,11 +341,11 @@ def test_delete_button_confirms_and_zoom_controls_work(page):
     page.step_list.setCurrentRow(0)
     asked = []
     page.confirm_delete = lambda label: (asked.append(label), False)[1]
-    page.delete_button.click()
+    page.delete_action.trigger()
     assert len(asked) == 1
     assert len(page.draft.items) == 1
     page.confirm_delete = lambda _label: True
-    page.delete_button.click()
+    page.delete_action.trigger()
     assert len(page.draft.items) == 0
 
     page._zoom(1.25)

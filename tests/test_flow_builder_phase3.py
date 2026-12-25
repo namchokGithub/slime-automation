@@ -133,7 +133,7 @@ def test_choosing_an_area_turns_on_its_setting(page):  # noqa: F811
     page.new_flow("daily", "Daily")
     page._clicked(660, 400)
     for role in ("check", "next"):
-        page.draw_role.setCurrentIndex(page.draw_role.findData(role))
+        page.set_draw_role(role)
         page._clicked(60, 50)
     page.add_step()
     assert page.save()
@@ -208,10 +208,10 @@ def test_next_step_does_not_inherit_hidden_area_settings(page):  # noqa: F811
     page.new_flow("daily", "Daily")
     page._clicked(660, 400)
     for role in ("check", "next"):
-        page.draw_role.setCurrentIndex(page.draw_role.findData(role))
+        page.set_draw_role(role)
         page._clicked(60, 50)
     page.add_step()
-    page.draw_role.setCurrentIndex(page.draw_role.findData("new"))
+    page.set_draw_role("new")
     page._clicked(60, 50)
     page.add_step()
     assert len(page.draft.items) == 2, page.status.text()

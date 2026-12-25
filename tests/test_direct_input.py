@@ -132,7 +132,7 @@ def test_duplicate_puts_a_complete_copy_after_the_step(page):  # noqa: F811
     add_steps(page, 1)
     page.add_wait(1)
     page.step_list.setCurrentRow(0)
-    page.duplicate_button.click()  # the step and its image are not saved yet
+    page.duplicate_action.trigger()  # the step and its image are not saved yet
     first, copy, last = page.draft.items
     assert (copy.label, copy.timeout, copy.number) == ("Press OK", 7, 3)
     assert last.kind == "wait"
@@ -147,7 +147,7 @@ def test_duplicate_puts_a_complete_copy_after_the_step(page):  # noqa: F811
 
 def test_duplicate_needs_a_step(page):  # noqa: F811
     page.new_flow("daily", "Daily")
-    page.duplicate_button.click()
+    page.duplicate_step()
     assert "Select a step" in page.status.text()
 
 

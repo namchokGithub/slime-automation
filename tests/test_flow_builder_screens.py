@@ -49,7 +49,7 @@ def answer(page, *names):
 
 
 def drag(page, rect, role="new"):
-    page.draw_role.setCurrentIndex(page.draw_role.findData(role))
+    page.set_draw_role(role)
     page._dragged(rect)
 
 
@@ -130,7 +130,7 @@ def test_next_screen_can_come_from_another_screen(page):
     page._clicked(120, 115)
     page.select_screen(title.screen)
     page.has_next.setChecked(True)
-    page.draw_role.setCurrentIndex(page.draw_role.findData("next"))
+    page.set_draw_role("next")
     page._clicked(30, 20)
     page.add_step()
     assert page.save()
@@ -252,7 +252,7 @@ def test_real_click_and_drag_on_the_image(page):
     )
     assert page.current_button.name == "Daily"
     answer(page, "Event")
-    page.draw_role.setCurrentIndex(page.draw_role.findData("new"))
+    page.set_draw_role("new")
     start, end = page.view.mapFromScene(700, 100), page.view.mapFromScene(800, 200)
     QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
     QTest.mouseMove(viewport, end)

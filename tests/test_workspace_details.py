@@ -135,7 +135,9 @@ def test_builder_text_fits_at_the_default_size(window):
     for button in (
         page.zoom_in_button,
         page.zoom_out_button,
-        page.delete_button,
+        page.add_from_flow_button,
+        page.select_tool,
+        page.draw_tool,
         page.add_button,
     ):
         assert button.width() >= button.sizeHint().width(), button.text()
@@ -145,6 +147,9 @@ def test_builder_text_fits_at_the_default_size(window):
     page.set_action("condition")
     page.advanced_button.setChecked(True)
     QApplication.processEvents()
+    page.set_action("tap_image")
+    QApplication.processEvents()
+    assert page.inspector.horizontalScrollBar().maximum() == 0
     assert not page.add_button.visibleRegion().isEmpty()
     assert (
         page.add_button.visibleRegion().boundingRect().size() == page.add_button.size()
