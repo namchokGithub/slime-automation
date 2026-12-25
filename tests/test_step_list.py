@@ -83,36 +83,35 @@ def test_steps_inside_a_step_have_their_own_rows(nested):
 def test_a_nested_row_does_not_change_the_step_around_it(nested):
     before = nested.draft.items[1]
     nested.step_list.select((*THEN, 0))
-    assert nested.inspector.isHidden()
-    assert not nested.nested_edit_button.isHidden()
-    assert nested.nested_add_button.isHidden()
-    nested._clicked(430, 320)  # another Button on the image
+    nested._clicked(430, 320)  # another Button; this step does not use one
     nested.wait_seconds.setValue(9)
-    assert nested.draft.items[1] is before
-    nested.step_list.setCurrentRow(1)
-    assert not nested.inspector.isHidden()
+    after = nested.draft.items[1]
+    assert seconds(nested, THEN) == [9, 3]
+    assert (after.refs, after.seconds) == (before.refs, before.seconds)
+    nested.step_list.select(THEN)  # a heading has no settings
+    assert nested.inspector.isHidden()
+    assert not nested.nested_add_button.isHidden()
 
 
 def test_nested_steps_are_added_edited_and_undone(nested):
     nested.step_list.select((*THEN, 0))
-    opened = form(nested, {"seconds": 7.0}, {"seconds": 8.0}, {"seconds": 9.0}, None)
-    nested.add_step("wait")  # after the selected one
+    form(nested, {"seconds": 9.0}, None)
+    add_wait(nested, 7)  # after the selected one
     assert seconds(nested, THEN) == [2, 7, 3]
     assert nested.step_list.path() == (*THEN, 1)
     nested.insert_actions[0].menu().actions()[5].trigger()  # Insert before, Wait
-    assert seconds(nested, THEN) == [2, 8, 7, 3]
-    nested._edit_nested()
+    assert seconds(nested, THEN) == [2, 1, 7, 3]
+    nested.form_button.click()
     assert seconds(nested, THEN) == [2, 9, 7, 3]
-    nested._edit_nested()  # cancelled
+    nested.form_button.click()  # cancelled
     assert seconds(nested, THEN) == [2, 9, 7, 3]
-    assert opened[0]["action"] == "wait" and opened[0]["id"] != opened[1]["id"]
-    for _ in range(3):
+    for _ in range(4):  # the form, Insert, the time, and + Step
         nested.undo()
     assert seconds(nested, THEN) == [2, 3]
     assert nested.save(), nested.status.text()
 
 
-def test_the_form_opens_for_the_chosen_action(nested, monkeypatch):
+def test_the_form_opens_with_the_selected_step(nested, monkeypatch):
     def accept(form):
         assert form.action.currentText() == "wait"
         form.seconds.setValue(7)
@@ -121,20 +120,19 @@ def test_the_form_opens_for_the_chosen_action(nested, monkeypatch):
 
     monkeypatch.setattr(StepEditor, "exec", accept)
     nested.step_list.select((*THEN, 1))
-    nested.add_step("wait")
-    assert seconds(nested, THEN) == [2, 3, 7]
+    nested.form_button.click()
+    assert seconds(nested, THEN) == [2, 7]
     assert nested.save(), nested.status.text()
 
 
 def test_a_heading_adds_to_the_end_of_its_branch(nested):
-    form(nested, {"seconds": 7.0}, {"seconds": 8.0})
     nested.step_list.select((1, "else_steps"))
     assert not nested.nested_add_button.isHidden()
     assert not nested.delete_action.isEnabled()
-    nested.add_step("wait")
+    add_wait(nested, 7)
     assert seconds(nested, (1, "else_steps")) == [7]
     nested.step_list.select(THEN)
-    nested.add_step("wait")
+    add_wait(nested, 8)
     assert seconds(nested, THEN) == [2, 3, 8]
     nested._confirm_delete_step()
     nested.step_list.select(THEN)

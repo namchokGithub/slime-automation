@@ -52,6 +52,6 @@ Logs shows up to 1,000 messages from memory, with a severity filter and export. 
 | Theme | **Dark** (default) or **Light**. Applied on save and restored at the next launch. |
 | Screenshot polling interval, Image matching | Used by new runs and dry runs. |
 | Default threshold for new templates | Used when a new image is saved. |
-| Default timeout for new steps, Default retries for new wait-for steps | Used for steps added in the step editor for Then, Else, and Repeat. |
+| Default timeout for new steps, Default retries for new wait-for steps | Used for steps added in the dialog that the **Edit** button of Then, Else, or Steps opens. **+ Step** in Build Flow does not use them. |
 
 A retry is one more attempt after a timeout, so zero means one attempt. Each attempt uses the step timeout, within the time limit of the whole workflow. Changing a default does not change saved workflows or a step that is already being edited. Without saved values, the defaults are 30 seconds and zero retries.

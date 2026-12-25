@@ -85,6 +85,8 @@ from slime_automation.engine.flow_builder import (
     is_builder_template,
     move_in_draft,
     nested_at,
+    nested_data,
+    nested_visual,
     new_step_ids,
     next_number,
     normalization_mode,
@@ -92,6 +94,7 @@ from slime_automation.engine.flow_builder import (
     step_data,
     step_owners,
     step_templates,
+    steps_inside,
     template_name,
     template_refs,
     uses_screen,
@@ -178,17 +181,6 @@ NEW_BUTTON = "new"
 ROLE_TARGET = "target"
 DEFAULT_WAIT = 30.0
 # The engine action that the step form starts with when a step is added to a branch.
-NESTED_ACTIONS = {
-    "tap_image": "tap_template",
-    "tap_point": "tap",
-    "tap_center": "tap_center",
-    "press_key": "press_key",
-    "wait_image": "wait_for",
-    "wait": "wait",
-    "condition": "condition",
-    "repeat": "loop",
-    "run_flow": "run_workflow",
-}
 ACTIONS = {
     "tap_image": "Find & Tap",
     "tap_point": "Tap Position",
@@ -679,7 +671,7 @@ class FlowBuilderPage(QWidget):
         left.addLayout(steps_header)
         self.step_list = StepList()
         self.step_list.currentItemChanged.connect(self._step_selected)
-        self.step_list.itemDoubleClicked.connect(self._edit_nested)
+        self.step_list.itemDoubleClicked.connect(self._row_double_clicked)
         self.step_list.step_moved.connect(self._step_dragged)
         left.addWidget(self.step_list, 1)
         self._build_step_actions()
@@ -938,6 +930,10 @@ class FlowBuilderPage(QWidget):
         self.problem_label.setObjectName("stepProblem")
         self.problem_label.setWordWrap(True)
         settings.addWidget(self.problem_label)
+        self.inside_label = QLabel()
+        self.inside_label.setObjectName("hint")
+        self.inside_label.setWordWrap(True)
+        settings.addWidget(self.inside_label)
         name_label = QLabel("Step name")
         name_label.setBuddy(self.step_name)
         settings.addWidget(name_label)
@@ -957,6 +953,13 @@ class FlowBuilderPage(QWidget):
             settings.addWidget(label)
             settings.addWidget(field)
         settings.addWidget(self.no_check_hint)
+        self.nested_tap_hint = QLabel(
+            "This tap looks at the screen once. If the screen needs time to load, "
+            "add Wait for Image before it."
+        )
+        self.nested_tap_hint.setObjectName("hint")
+        self.nested_tap_hint.setWordWrap(True)
+        settings.addWidget(self.nested_tap_hint)
         settings.addWidget(self.condition_box)
         settings.addWidget(self.repeat_box)
         self.advanced_button = QToolButton()
@@ -979,10 +982,11 @@ class FlowBuilderPage(QWidget):
         advanced.setContentsMargins(0, 0, 0, 0)
         advanced.setSpacing(8)
         self.role_buttons: dict[str, QPushButton] = {}
+        self.own_area_label = QLabel("Area for this step only")
         for role, field, tip in (
             ("check", self.check_other, "the screen check"),
             ("next", self.has_next, "the next screen"),
-            (ROLE_TARGET, QLabel("Area for this step only"), "this step only"),
+            (ROLE_TARGET, self.own_area_label, "this step only"),
         ):
             button = QPushButton("Draw")
             button.setObjectName("toolButton")
@@ -1004,7 +1008,8 @@ class FlowBuilderPage(QWidget):
         self.step_timeout_label = QLabel("Wait up to")
         limits.addWidget(self.step_timeout_label, 0, 0)
         limits.addWidget(self.step_timeout, 0, 1)
-        limits.addWidget(QLabel("Threshold"), 1, 0)
+        self.threshold_label = QLabel("Threshold")
+        limits.addWidget(self.threshold_label, 1, 0)
         limits.addWidget(self.threshold, 1, 1)
         advanced.addLayout(limits)
         self.advanced_box.hide()
@@ -1050,6 +1055,10 @@ class FlowBuilderPage(QWidget):
         preview_outer.addLayout(preview_row)
         self.step_preview_box.hide()
         settings.addWidget(self.step_preview_box)
+        self.form_button = QPushButton("Edit in a form…")
+        self.form_button.setToolTip("Every field of this step, such as retries.")
+        self.form_button.clicked.connect(self._edit_nested)
+        settings.addWidget(self.form_button)
 
         settings.addStretch(1)
         self.inspector = QScrollArea()
@@ -1120,6 +1129,7 @@ class FlowBuilderPage(QWidget):
             self.repeat_button,
             self.nested_edit_button,
             self.nested_add_button,
+            self.form_button,
             self.check_other,
             self.has_next,
             self.step_timeout,
@@ -1922,7 +1932,7 @@ class FlowBuilderPage(QWidget):
     def set_box(self, role: str, rect: Rect) -> None:
         """Use a drawn area as the image of the selected step only."""
         step = self._selected_step()
-        if step is None or step.kind not in IMAGE_KINDS:
+        if step is None or step.kind not in IMAGE_KINDS or self._is_nested():
             self._warn("Select a step that uses an image first.")
             return
         if step.kind not in TAP_KINDS:
@@ -2130,8 +2140,8 @@ class FlowBuilderPage(QWidget):
         ):
             self.boxes.pop(role, None)
             self.status.setText(
-                f"Step {step.number:02d}: {ROLE_LABELS[role].lower()} is now "
-                f"{button.label}."
+                (f"Step {step.number:02d}: " if step.number else "This step: ")
+                + f"{ROLE_LABELS[role].lower()} is now {button.label}."
             )
         self._draw_roles()
 
@@ -2145,13 +2155,19 @@ class FlowBuilderPage(QWidget):
                 self._move_button(button, rect)
             elif self.draw_role == NEW_BUTTON:
                 self._create_button(rect)
+            elif self._is_nested():
+                # It has no images of its own, so the area becomes a Button.
+                role = self.draw_role
+                self.set_draw_role(NEW_BUTTON)
+                self._create_button(rect, role)
             else:
                 self.set_box(self.draw_role, rect)
                 self.set_draw_role(NEW_BUTTON)
         except (ValueError, OSError) as exc:
             self._warn(str(exc))
 
-    def _create_button(self, rect: Rect) -> None:
+    def _create_button(self, rect: Rect, role: str = "") -> None:
+        """Save a Button, and use it for `role` or for a target that is missing."""
         validate_box(rect, (self.image.shape[1], self.image.shape[0]))
         screen_name = None
         if self.screen is None:
@@ -2178,8 +2194,8 @@ class FlowBuilderPage(QWidget):
         self.current_button = button
         self._refresh_buttons()
         step = self._selected_step()
-        if step is not None and self._needs_target(step):
-            self._choose_button(ROLE_TARGET, button)
+        if step is not None and (role or self._needs_target(step)):
+            self._choose_button(role or ROLE_TARGET, button)
             self._done(f"Button '{button.label}' saved and used in this step.")
             return
         # A complete step keeps its target: the Button is for the next step.
@@ -2560,7 +2576,13 @@ class FlowBuilderPage(QWidget):
             (step.repeat_steps, self.repeat_button, "Steps"),
         ):
             button.setText(f"{title}: {len(branch)} step(s) · Edit")
-        self._show_fields(kind)
+        path = self.step_list.path()
+        nested = self._is_nested()
+        self.inside_label.setVisible(nested)
+        self.form_button.setVisible(nested)
+        if nested:
+            self.inside_label.setText(self._describe_nested(path)[1])
+        self._show_fields(step)
         images = self._images()
         problem = self._step_problem(step, images)
         self.problem_label.setText(problem)
@@ -2574,14 +2596,30 @@ class FlowBuilderPage(QWidget):
         self.no_settings_box.findChild(QLabel, "emptyTitle").setText(title)
         self.no_settings_box.findChild(QLabel, "hint").setText(text)
 
-    def _show_fields(self, kind: str) -> None:
+    def _show_fields(self, step: VisualStep) -> None:
         """Show only the settings that the action needs."""
+        kind = step.kind
         taps, has_image = kind in TAP_KINDS, kind in IMAGE_KINDS
+        # A nested tap does not wait for its target, only for the next screen.
+        nested_tap = taps and self._is_nested()
+        shows_timeout = kind != "condition" and (not nested_tap or step.has_next)
+        self.step_timeout_label.setText(
+            "Wait for next screen" if nested_tap else "Wait up to"
+        )
         for widgets, shown in (
             ((self.key_label, self.key_choice), kind == "press_key"),
             ((self.no_check_hint,), kind in UNCHECKED_KINDS),
             ((self.condition_box,), kind == "condition"),
-            ((self.step_timeout_label, self.step_timeout), kind != "condition"),
+            ((self.nested_tap_hint,), nested_tap),
+            ((self.step_timeout_label, self.step_timeout), shows_timeout),
+            (
+                (self.threshold_label, self.threshold),
+                not (nested_tap and kind == "tap_point"),
+            ),
+            (
+                (self.own_area_label, self.role_buttons[ROLE_TARGET]),
+                not self._is_nested(),
+            ),
             ((self.repeat_box,), kind == "repeat"),
             ((self.wait_label, self.wait_seconds), kind == "wait"),
             ((self.flow_label, self.flow_choice), kind == "run_flow"),
@@ -2620,11 +2658,13 @@ class FlowBuilderPage(QWidget):
         if target is not None:
             text = target.label
         elif step is not None and not self._needs_target(step):
-            text = (
-                f"{step.point[0]}, {step.point[1]}"
-                if step.kind == "tap_point"
-                else "Area drawn for this step"
-            )
+            image = records.get(step.refs.get("target", step.refs.get("check")))
+            if step.kind == "tap_point":
+                text = f"{step.point[0]}, {step.point[1]}"
+            elif image is not None:
+                text = image.label
+            else:
+                text = "Area drawn for this step"
         elif self.screen_buttons:
             text = "Choose a Button…"
         else:
@@ -2649,9 +2689,15 @@ class FlowBuilderPage(QWidget):
             changes.append("screen check")
         if taps and self.has_next.isChecked():
             changes.append("next screen")
-        if kind != "condition" and self.step_timeout.value() != DEFAULT_WAIT:
+        if (
+            not self.step_timeout.isHidden()
+            and self.step_timeout.value() != DEFAULT_WAIT
+        ):
             changes.append(f"wait {self.step_timeout.value():g} s")
-        if round(self.threshold.value(), 2) != SCREEN_THRESHOLD:
+        if (
+            not self.threshold.isHidden()
+            and round(self.threshold.value(), 2) != SCREEN_THRESHOLD
+        ):
             changes.append(f"threshold {self.threshold.value():.2f}")
         self.advanced_summary.setText(" · ".join(changes))
         self.advanced_summary.setVisible(bool(changes))
@@ -2752,17 +2798,23 @@ class FlowBuilderPage(QWidget):
 
     def _change_nested(
         self, change: Callable[[list[dict]], None], branch: StepPath, select: StepPath
-    ) -> None:
+    ) -> bool:
         """Change the list of steps in a branch, then select a row."""
         step = self.draft.items[branch[0]]
         if self.run_worker is not None or not isinstance(step, VisualStep):
-            return
+            return False
         with self._reading_once():
             if self._apply_change(
                 step, lambda edited, _: change(nested_at(edited, branch[1:])), "", None
             ):
                 self.step_list.select(select)
                 self._update_step_actions()
+                return True
+        return False
+
+    def _row_double_clicked(self, *_args) -> None:
+        if self._selected_step() is None:
+            self._edit_nested()
 
     def _ask_nested_step(self, step: dict, title: str) -> dict | None:
         dialog = StepEditor(step, self, **self._form_choices())
@@ -2799,18 +2851,34 @@ class FlowBuilderPage(QWidget):
         else:
             branch, at = path[:-1], path[-1] + offset
         number = self.draft.items[path[0]].number
-        step = self._ask_nested_step(
-            {
-                "id": next(new_step_ids(self.draft, number)),
-                "action": NESTED_ACTIONS[kind],
-            }
-            | ({"timeout": CONDITION_WAIT} if kind == "condition" else {}),
-            "Add step",
+        blank = {"id": next(new_step_ids(self.draft, number))}
+        step = VisualStep(
+            number=0,
+            kind=kind,
+            count=2,
+            wait_limit=CONDITION_WAIT if kind == "condition" else 0.0,
         )
-        if step is not None:
-            self._change_nested(
-                lambda steps: steps.insert(at, step), branch, (*branch, at)
+
+        def add(new: VisualStep) -> bool:
+            data = nested_data(new, blank)
+            return self._change_nested(
+                lambda steps: steps.insert(at, data), branch, (*branch, at)
             )
+
+        if self.unused_button is not None and kind in IMAGE_KINDS:
+            ready = deepcopy(step)
+            self._use_button(
+                ready, ROLE_TARGET, self.unused_button, self._step_images()
+            )
+            if not add(ready):  # it says why the Button cannot be used
+                add(step)
+                return
+            step = ready
+        elif not add(step):
+            return
+        self.status.setText(
+            self._step_problem(step, self._images()) or "Step added. Save to keep it."
+        )
 
     def _duplicate_nested(self, path: StepPath) -> None:
         copy = deepcopy(self._branch(path)[path[-1]])
@@ -2866,9 +2934,45 @@ class FlowBuilderPage(QWidget):
 
     # ----- changing a step ------------------------------------------------------
 
+    def _is_nested(self) -> bool:
+        """Whether a step inside another step is selected."""
+        path = self.step_list.path()
+        return len(path) > 1 and isinstance(path[-1], int)
+
+    def _nested_settings(self, data: dict) -> VisualStep | None:
+        """A nested step for the settings, unless they cannot show its values."""
+        step = nested_visual(data)
+        if step is None:
+            return None
+        shown = {
+            "wait": [(self.wait_seconds, step.seconds)],
+            "condition": [
+                (self.condition_wait, step.wait_limit),
+                (self.threshold, step.threshold),
+            ],
+            "wait_image": [
+                (self.step_timeout, step.timeout),
+                (self.threshold, step.threshold),
+            ],
+            "tap_image": [
+                (self.step_timeout, step.timeout),
+                (self.threshold, step.threshold),
+            ],
+            "tap_point": [(self.step_timeout, step.timeout)],
+        }.get(step.kind, [])
+        fits = all(
+            field.minimum() <= value <= field.maximum()
+            and round(value, field.decimals()) == value
+            for field, value in shown
+        )
+        return step if fits else None
+
     def _selected_step(self) -> VisualStep | None:
-        """The selected main step; None while a row inside a step is selected."""
+        """The selected step; None for a heading or a step that needs the form."""
         index = self._selected()
+        if self._is_nested():
+            path = self.step_list.path()
+            return self._nested_settings(self._branch(path)[path[-1]])
         if len(self.step_list.path()) > 1:
             return None
         if self.draft is None or not 0 <= index < len(self.draft.items):
@@ -2891,6 +2995,19 @@ class FlowBuilderPage(QWidget):
         step = self._selected_step()
         if self._loading or step is None or self.run_worker is not None:
             return False
+        path = self.step_list.path()
+        if self._is_nested():
+
+            def change_inside(edited: VisualStep, images: dict[str, bytes]) -> None:
+                branch, at = nested_at(edited, path[1:-1]), path[-1]
+                nested = nested_visual(branch[at])
+                change(nested, images)
+                branch[at] = nested_data(nested, branch[at])
+
+            with self._reading_once():
+                return self._apply_change(
+                    self.draft.items[path[0]], change_inside, key, size
+                )
         with self._reading_once():
             return self._apply_change(step, change, key, size)
 
@@ -3120,15 +3237,34 @@ class FlowBuilderPage(QWidget):
             "next": "Draw the next screen, or click a Button for it.",
         }[self._missing_role(step, images, own_only=own_only)]
 
+    def _nested_problem(
+        self, data: dict, images: Collection[str], *, own_only: bool = False
+    ) -> str:
+        step = nested_visual(data)
+        return self._step_problem(step, images, own_only=own_only) if step else ""
+
+    def _first_problem(
+        self, step: VisualStep, images: Collection[str], *, own_only: bool = False
+    ) -> tuple[BranchPath, str]:
+        """What a step, or a step inside it, still needs, and where."""
+        if problem := self._step_problem(step, images, own_only=own_only):
+            return (), problem
+        for path, data in steps_inside(step):
+            if problem := self._nested_problem(data, images, own_only=own_only):
+                return path, problem
+        return (), ""
+
     def _show_unfinished_step(self) -> bool:
         """Select the first step that cannot be saved yet, and say what it needs."""
         images = self._images()
         for index, item in enumerate(self.draft.items):
             if not isinstance(item, VisualStep):
                 continue
-            if problem := self._step_problem(item, images, own_only=True):
-                self.step_list.setCurrentRow(index)
-                self._warn(f"Step {item.number:02d} is not finished. {problem}")
+            inside, problem = self._first_problem(item, images, own_only=True)
+            if problem:
+                self.step_list.select((index, *inside))
+                where = "A step inside step" if inside else "Step"
+                self._warn(f"{where} {item.number:02d} is not finished. {problem}")
                 return True
         return False
 
@@ -3394,7 +3530,7 @@ class FlowBuilderPage(QWidget):
         if not isinstance(item, VisualStep):
             self._warn("Steps not made here cannot be duplicated.")
             return
-        if problem := self._step_problem(item, self._images()):
+        if problem := self._first_problem(item, self._images())[1]:
             self._warn(f"Finish this step before you duplicate it. {problem}")
             return
         if self._insert_copies([(self.draft.flow_id, item)], None):
@@ -3664,7 +3800,7 @@ class FlowBuilderPage(QWidget):
                     ),
                 )
                 row.takeChildren()
-                self._add_nested_rows(row, item, labels, flows)
+                self._add_nested_rows(row, item, labels, flows, images)
             if self.step_list.path() != selected:
                 self.step_list.select(selected)
 
@@ -3674,6 +3810,7 @@ class FlowBuilderPage(QWidget):
         step: VisualStep | dict,
         labels: dict[str, str],
         flows: dict[str, str],
+        images: Collection[str],
     ) -> None:
         """List the steps inside a step below its row."""
         names = branches(step)
@@ -3688,12 +3825,12 @@ class FlowBuilderPage(QWidget):
                 row.addChild(parent)
             for position, nested in enumerate(steps):
                 child = StepRow((*path, position), nested.get("id", ""))
-                child.show(
-                    describe_step(nested, labels, flows),
-                    enabled=nested.get("enabled", True),
-                )
+                title = describe_step(nested, labels, flows)
+                if problem := self._nested_problem(nested, images):
+                    title += f"\n⚠ {problem.partition(':')[0].rstrip('.')}"
+                child.show(title, enabled=nested.get("enabled", True))
                 parent.addChild(child)
-                self._add_nested_rows(child, nested, labels, flows)
+                self._add_nested_rows(child, nested, labels, flows, images)
             parent.setExpanded(True)
         row.setExpanded(True)
 
@@ -3899,7 +4036,19 @@ class FlowBuilderPage(QWidget):
         if inside and isinstance(inside[-1], str):
             self._warn("Select a step to test.")
             return
-        if not inside and (problem := self._step_problem(item, self._images())):
+        images = self._images()
+        if not inside:
+            problem = self._first_problem(item, images)[1]
+        else:
+            tested = nested_at(item, inside)
+            problem = self._nested_problem(tested, images) or next(
+                filter(
+                    None,
+                    (self._nested_problem(s, images) for _, s in steps_inside(tested)),
+                ),
+                "",
+            )
+        if problem:
             self._warn(f"Cannot test: {problem}")
             return
         serial = self._can_start(self.status)

@@ -49,7 +49,7 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 
 A **Condition** step looks for its image for the time in **Wait up to**. It starts **Then** as soon as the image appears, and **Else** when the time ends. New conditions wait 5 seconds. **Check once** (0) looks at the screen one time, which is also what conditions saved by older versions do. A long wait slows down every round of a repeat that ends in **Else**. The time counts toward the time limit of the flow, and is saved as `timeout` on the `condition` step. Older app versions refuse a flow with this field; it is left out when the value is 0. **Then** and **Else** open a step editor with a form for each engine action, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
 
-A **Repeat** step runs the steps inside it a set number of times. Edit them with the same step editor as **Then** and **Else**. It needs at least one step.
+A **Repeat** step runs the steps inside it a set number of times. Edit them in the step list or with **Steps · Edit**. It needs at least one step.
 
 A **Run Flow** step runs another saved flow, so one flow can combine several. The list leaves out flows that would call the open flow again. The other flow runs as it was last saved. Its time counts toward the time limit of the flow that runs it, so raise **Time limit** in **⋯ > Flow settings** for a combined flow. All flows in one run must have the same resolution.
 
@@ -59,7 +59,13 @@ A **Run Flow** step runs another saved flow, so one flow can combine several. Th
 
 **Disable** in the same menu (Ctrl+E) keeps a step in the flow, but Run flow and Dry run skip it and everything inside it. **Enable** turns it on again. **Test step** runs a disabled step. A flow whose steps are all disabled does not run. The step is saved with `"enabled": false`. Steps that are on have no such field, so older app versions can still open flows without disabled steps, but they refuse a flow that has one.
 
-The steps inside a condition or a repeat have their own rows below it. Select one to edit, duplicate, move, disable, delete, or test it. **+ Step** then adds the new step after it, in the same branch, and **Then** and **Else** add to the end of theirs. To add a main step again, select a main step first. Steps inside another step open in a form when you edit them. Dragging moves main steps only, with everything inside them.
+The steps inside a condition or a repeat have their own rows below it. Select one to edit, duplicate, move, disable, delete, or test it. **+ Step** then adds the new step after it, in the same branch, and **Then** and **Else** add to the end of theirs. To add a main step again, select a main step first. The settings of these inside steps work like those of a main step: click a Button on the image to choose the target, and every change applies at once. Three things differ:
+
+- They use saved Buttons or images only. An area that you draw becomes a Button.
+- A tap looks at the screen once, while a main tap first waits for its target. Add **Wait for Image** before it if the screen needs time to load.
+- **Edit in a form…** shows every field. Swipe, Detect, Stop, steps with retries, and values outside the range of the settings can only be changed there.
+
+Dragging moves main steps only, with everything inside them.
 
 During a run of the open flow, a green outline in the list marks the step that is running. For a step that runs another flow, it stays on that step. It needs the flow to have no unsaved changes when the run starts.
 

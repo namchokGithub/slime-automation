@@ -112,9 +112,11 @@ def describe_step(
     `labels` maps template references to names, and `flows` maps flow IDs to names.
     """
     action = step.get("action")
-    image = labels.get(step.get("template"), step.get("template"))
+    image = labels.get(step.get("template"), step.get("template")) or "image"
     if action == "tap_template":
         detail = f"Tap {image}"
+    elif action == "tap" and "x" not in step:
+        detail = "Tap Position"
     elif action == "tap":
         detail = f"Tap at {step.get('x')}, {step.get('y')}"
     elif action == "tap_center":
@@ -135,7 +137,7 @@ def describe_step(
         detail = f"Repeat {step.get('count')} × {count} step(s)"
     elif action == "run_workflow":
         workflow = step.get("workflow")
-        detail = f"Run {(flows or {}).get(workflow, workflow)}"
+        detail = f"Run {(flows or {}).get(workflow, workflow) or 'a flow'}"
     else:
         detail = str(action).replace("_", " ").capitalize()
     return f"{step['name']} ({detail})" if step.get("name") else detail
@@ -241,7 +243,7 @@ def template_refs(steps: list[dict]) -> set[str]:
         step[key]
         for step in walk_steps(steps)
         for key in _TEMPLATE_KEYS
-        if isinstance(step.get(key), str)
+        if isinstance(step.get(key), str) and step[key]
     }
 
 
@@ -361,6 +363,139 @@ def nested_at(step: VisualStep | dict, path: BranchPath) -> list[dict] | dict:
         else:
             found = found[part]
     return found
+
+
+def steps_inside(
+    step: VisualStep | dict, path: BranchPath = ()
+) -> Iterator[tuple[BranchPath, dict]]:
+    """Every step inside a step, with its path."""
+    for name in branches(step):
+        for position, nested in enumerate(nested_at(step, (name,))):
+            at = (*path, name, position)
+            yield at, nested
+            yield from steps_inside(nested, at)
+
+
+# ----- one nested step as the settings of a step ------------------------------------
+#
+# A nested step is always one workflow step, while a main tap is two. While it is
+# being made, a missing key is a target that is not chosen yet, and an empty
+# `expected_state` or `expected_next` is an extra area that is on but not chosen.
+
+NESTED_ACTIONS: dict[StepKind, str] = {
+    "tap_image": "tap_template",
+    "tap_point": "tap",
+    "tap_center": "tap_center",
+    "press_key": "press_key",
+    "wait_image": "wait_for",
+    "wait": "wait",
+    "condition": "condition",
+    "repeat": "loop",
+    "run_flow": "run_workflow",
+}
+_NESTED_KINDS = {action: kind for kind, action in NESTED_ACTIONS.items()}
+
+
+def nested_visual(data: dict) -> VisualStep | None:
+    """The settings of a nested step, or None when only the form can show them.
+
+    Its images are all in `refs`: number 0 has no images of its own.
+    """
+    kind = _NESTED_KINDS.get(data.get("action"))
+    if kind is None or data.get("retry_limit"):
+        return None
+    step = VisualStep(
+        number=0,
+        kind=kind,
+        label=data.get("name", ""),
+        enabled=data.get("enabled", True),
+        threshold=data.get("threshold", 0.8),
+        roi=tuple(data["roi"]) if data.get("roi") else None,
+    )
+    template, state = data.get("template"), data.get("expected_state")
+    refs = {"target" if kind == "tap_image" else "check": template}
+    if kind == "condition":
+        step.wait_limit = data.get("timeout", 0.0)
+        step.then_steps = data.get("then", [])
+        step.else_steps = data.get("otherwise", [])
+    else:
+        step.timeout = data.get("timeout", 30.0)
+    if kind in ("tap_image", "tap_point"):
+        if kind == "tap_image":
+            step.has_check = state != template
+        else:
+            step.has_check = state == ""
+            if "x" in data:
+                step.point = (data["x"], data["y"])
+        if step.has_check or kind == "tap_point":
+            refs["check"] = state
+        step.has_next = data.get("expected_next") is not None
+        refs["next"] = data.get("expected_next")
+    elif kind == "wait":
+        step.seconds = data["seconds"]
+    elif kind == "press_key":
+        step.key = data["key"]
+    elif kind == "repeat":
+        step.count = data["count"]
+        step.repeat_steps = data.get("steps", [])
+    elif kind == "run_flow":
+        step.workflow = data.get("workflow", "")
+    step.refs = {role: name for role, name in refs.items() if name}
+    return step
+
+
+def nested_data(step: VisualStep, old: dict) -> dict:
+    """The nested step `old` with these settings; other fields stay as they were."""
+    action = NESTED_ACTIONS[step.kind]
+    if old.get("action") == action:
+        data = dict(old)
+    else:
+        data = {key: old[key] for key in ("id", "enabled") if key in old}
+        data["action"] = action
+
+    def put(key: str, value, default) -> None:
+        if value != default or key in data:
+            data[key] = value
+
+    def choose(key: str, value) -> None:
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+
+    put("name", step.label, "")
+    if step.kind in ("tap_image", "wait_image", "condition"):
+        role = "target" if step.kind == "tap_image" else "check"
+        choose("template", step.refs.get(role))
+        put("threshold", step.threshold, 0.8)
+        put("roi", list(step.roi) if step.roi else None, None)
+    if step.kind in ("tap_image", "tap_point"):
+        state = step.refs.get("check", "" if step.has_check else None)
+        if step.kind == "tap_image" and not step.has_check:
+            state = step.refs.get("target")
+        choose("expected_state", state)
+        put(
+            "expected_next",
+            step.refs.get("next", "") if step.has_next else None,
+            None,
+        )
+    if step.kind in ("tap_image", "tap_point", "wait_image"):
+        put("timeout", step.timeout, 30.0)
+    if step.kind == "tap_point":
+        choose("x", step.point and step.point[0])
+        choose("y", step.point and step.point[1])
+    elif step.kind == "condition":
+        choose("timeout", step.wait_limit or None)
+        data["then"], data["otherwise"] = step.then_steps, step.else_steps
+    elif step.kind == "wait":
+        data["seconds"] = step.seconds
+    elif step.kind == "press_key":
+        data["key"] = step.key
+    elif step.kind == "repeat":
+        data["count"], data["steps"] = step.count, step.repeat_steps
+    elif step.kind == "run_flow":
+        choose("workflow", step.workflow or None)
+    return data
 
 
 def new_step_ids(draft: FlowDraft, number: int) -> Iterator[str]:
