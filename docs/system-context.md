@@ -71,14 +71,10 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 - Flows saved without a recorded `resolution` run unchecked. With multiscale search on, a coordinate step in such a flow can match its screen on a changed device resolution and tap the wrong position.
 - A condition selects the Else branch when its image does not appear within its **Wait up to** time. Conditions saved by older versions have no such time and check the screen once, so a slow transition can select Else.
 
-### Documentation drift
-
-The second half of `README.md`, after its Documentation section, repeats longer instructions that commit `4fce641` had removed and merge `e02a2df` restored. Decide whether to remove it or move it into `docs/`.
-
 ## Suggested next sequence
 
 1. Run the app on Windows 11 with BlueStacks and record the results for the window, device, and Flow Builder features.
-2. Resolve the Flow Builder limits and the repeated README section above.
+2. Resolve the Flow Builder limits above.
 3. Collect labeled Predator screenshots, including negative examples, and evaluate marker thresholds and cross-matches.
 4. Verify individual screen transitions and stopping rules before assembling a complete Predator workflow.
 5. Profile detection and cancellation latency; optimize only measured bottlenecks while preserving state freshness.

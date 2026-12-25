@@ -17,7 +17,7 @@ Shared instructions for AI coding agents working in this repository, regardless 
 - **Purpose:** A local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
 - **Current state:** Frameless desktop app with Run for live execution of saved local flows, Build Flow for editing and testing steps, Connect for device selection, and Tools for dry runs, read-only retry checks, the Library of saved Screens and images, Logs, and Settings. It uses dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
 - **Requirements and roadmap:** `Overview.md`.
-- **Current behavior:** `docs/architecture.md`, `docs/workflows.md` (engine and Flow Builder), and `DESIGN.md` (UI).
+- **Current behavior:** `docs/architecture.md`, `docs/workflows.md` (engine and Flow Builder), `docs/tools.md` (Tools pages and local data), and `DESIGN.md` (UI).
 - **Improvement candidates:** `docs/system-context.md`.
 - **Historical plans and specs:** `docs/superpowers/`.
 
