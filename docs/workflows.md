@@ -47,7 +47,7 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 | Press Key | `sNN_key` (`press_key`), no screen check |
 | Run Flow | `sNN_flow` (`run_workflow`) |
 
-A **Condition** step checks the screen once and does not wait for the image. If the screen needs time to load, add a **Wait for Image** step before it for something that is always on that screen. **Then** and **Else** open a step editor with a form for each engine action, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
+A **Condition** step looks for its image for the time in **Wait up to**. It starts **Then** as soon as the image appears, and **Else** when the time ends. New conditions wait 5 seconds. **Check once** (0) looks at the screen one time, which is also what conditions saved by older versions do. A long wait slows down every round of a repeat that ends in **Else**. The time counts toward the time limit of the flow, and is saved as `timeout` on the `condition` step. Older app versions refuse a flow with this field; it is left out when the value is 0. **Then** and **Else** open a step editor with a form for each engine action, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
 
 A **Repeat** step runs the steps inside it a set number of times. Edit them with the same step editor as **Then** and **Else**. It needs at least one step.
 

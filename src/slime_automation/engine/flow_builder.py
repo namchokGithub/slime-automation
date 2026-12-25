@@ -75,6 +75,8 @@ class VisualStep:
     workflow: str = ""
     key: str = "BACK"
     enabled: bool = True
+    # Only for a condition, which takes the Else branch at the end of this time.
+    wait_limit: float = 0.0
 
     @property
     def nested(self) -> list[dict]:
@@ -439,6 +441,8 @@ def _enabled_step_data(flow_id: str, step: VisualStep) -> list[dict]:
         }
         if step.roi:
             cond["roi"] = list(step.roi)
+        if step.wait_limit:
+            cond["timeout"] = float(step.wait_limit)
         if label:
             cond["name"] = label
         return [cond]
@@ -709,6 +713,7 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
                 number=int(match.group(1)),
                 kind="condition",
                 threshold=step.threshold,
+                wait_limit=step.timeout,
                 label=step.name,
                 then_steps=[s.model_dump(mode="json") for s in step.then],
                 else_steps=[s.model_dump(mode="json") for s in step.otherwise],

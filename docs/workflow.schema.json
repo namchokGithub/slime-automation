@@ -56,6 +56,14 @@
           "title": "Threshold",
           "type": "number"
         },
+        "timeout": {
+          "default": 0,
+          "description": "Seconds to wait for the image; 0 checks the screen once.",
+          "maximum": 3600,
+          "minimum": 0,
+          "title": "Timeout",
+          "type": "number"
+        },
         "then": {
           "items": {
             "discriminator": {

@@ -393,7 +393,7 @@ def test_condition_step_add_save_reload_and_edit(page):
     page.new_flow("cond_ui", "Cond UI")
     page.add_step("condition")
     assert not page.condition_box.isHidden()
-    assert not page.step_timeout.isEnabled()
+    assert page.step_timeout.isHidden()  # a condition has its own
     type_name(page, "Retry available")
     branches = {
         "then_steps": [{"id": "w1", "action": "wait", "seconds": 1.0}],

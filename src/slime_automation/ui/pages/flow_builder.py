@@ -99,7 +99,7 @@ from slime_automation.engine.flow_builder import (
     walk_steps,
     workflow_refs,
 )
-from slime_automation.engine.models import KEYS, RunWorkflow, Workflow
+from slime_automation.engine.models import CONDITION_WAIT, KEYS, RunWorkflow, Workflow
 from slime_automation.engine.runner import (
     StepProgress,
     WorkflowError,
@@ -884,6 +884,21 @@ class FlowBuilderPage(QWidget):
         self.edit_then_button.clicked.connect(lambda: self._edit_branch("then_steps"))
         self.edit_else_button = QPushButton("Else: 0 step(s) · Edit")
         self.edit_else_button.clicked.connect(lambda: self._edit_branch("else_steps"))
+        self.condition_wait = QDoubleSpinBox()
+        self.condition_wait.setLocale(QLocale.c())
+        self.condition_wait.setRange(0, 3600)
+        self.condition_wait.setDecimals(1)
+        self.condition_wait.setSuffix(" s")
+        self.condition_wait.setSpecialValueText("Check once")
+        condition_wait_label = QLabel("Wait up to")
+        condition_wait_label.setBuddy(self.condition_wait)
+        condition_wait_hint = QLabel(
+            "Then starts as soon as the image appears. Else starts after this time."
+        )
+        condition_wait_hint.setObjectName("hint")
+        condition_wait_hint.setWordWrap(True)
+        for widget in (condition_wait_label, self.condition_wait, condition_wait_hint):
+            cond_layout.addWidget(widget)
         cond_layout.addWidget(self.edit_then_button)
         cond_layout.addWidget(self.edit_else_button)
         self.condition_box.hide()
@@ -986,7 +1001,8 @@ class FlowBuilderPage(QWidget):
         limits = QGridLayout()
         limits.setHorizontalSpacing(12)
         limits.setVerticalSpacing(8)
-        limits.addWidget(QLabel("Wait up to"), 0, 0)
+        self.step_timeout_label = QLabel("Wait up to")
+        limits.addWidget(self.step_timeout_label, 0, 0)
         limits.addWidget(self.step_timeout, 0, 1)
         limits.addWidget(QLabel("Threshold"), 1, 0)
         limits.addWidget(self.threshold, 1, 1)
@@ -1100,6 +1116,7 @@ class FlowBuilderPage(QWidget):
             self.edit_else_button,
             self.flow_choice,
             self.repeat_count,
+            self.condition_wait,
             self.repeat_button,
             self.nested_edit_button,
             self.nested_add_button,
@@ -2417,6 +2434,7 @@ class FlowBuilderPage(QWidget):
             setting("threshold", lambda value: round(value, 2))
         )
         self.repeat_count.valueChanged.connect(setting("count"))
+        self.condition_wait.valueChanged.connect(setting("wait_limit"))
         self.key_choice.currentIndexChanged.connect(
             setting("key", self.key_choice.itemData)
         )
@@ -2434,6 +2452,7 @@ class FlowBuilderPage(QWidget):
             self.key_choice,
             self.flow_choice,
             self.repeat_count,
+            self.condition_wait,
             self.step_timeout,
             self.threshold,
         ):
@@ -2529,6 +2548,7 @@ class FlowBuilderPage(QWidget):
                 self._refresh_flow_choice(step.workflow)
             self.repeat_count.setValue(step.count)
             self.step_timeout.setValue(step.timeout)
+            self.condition_wait.setValue(step.wait_limit)
             self.threshold.setValue(step.threshold)
             self.check_other.setChecked(self._checks_other(step, self._step_images()))
             self.has_next.setChecked(step.has_next)
@@ -2561,6 +2581,7 @@ class FlowBuilderPage(QWidget):
             ((self.key_label, self.key_choice), kind == "press_key"),
             ((self.no_check_hint,), kind in UNCHECKED_KINDS),
             ((self.condition_box,), kind == "condition"),
+            ((self.step_timeout_label, self.step_timeout), kind != "condition"),
             ((self.repeat_box,), kind == "repeat"),
             ((self.wait_label, self.wait_seconds), kind == "wait"),
             ((self.flow_label, self.flow_choice), kind == "run_flow"),
@@ -2574,7 +2595,6 @@ class FlowBuilderPage(QWidget):
         ):
             for widget in widgets:
                 widget.setVisible(shown)
-        self.step_timeout.setEnabled(kind != "condition" and self.run_worker is None)
         if self.draw_role != NEW_BUTTON and not (
             taps or (has_image and self.draw_role == ROLE_TARGET)
         ):
@@ -2783,7 +2803,8 @@ class FlowBuilderPage(QWidget):
             {
                 "id": next(new_step_ids(self.draft, number)),
                 "action": NESTED_ACTIONS[kind],
-            },
+            }
+            | ({"timeout": CONDITION_WAIT} if kind == "condition" else {}),
             "Add step",
         )
         if step is not None:
@@ -3035,6 +3056,7 @@ class FlowBuilderPage(QWidget):
         step.roi = step.point = None
         step.has_check = both_tap and separate
         step.has_next = both_tap and step.has_next
+        step.wait_limit = CONDITION_WAIT if kind == "condition" else 0.0
         step.then_steps, step.else_steps, step.repeat_steps = [], [], []
         if kind not in IMAGE_KINDS:
             return
@@ -3236,7 +3258,12 @@ class FlowBuilderPage(QWidget):
             self._add_nested(kind)
             return
         try:
-            step = VisualStep(number=self._new_number(), kind=kind, count=2)
+            step = VisualStep(
+                number=self._new_number(),
+                kind=kind,
+                count=2,
+                wait_limit=CONDITION_WAIT if kind == "condition" else 0.0,
+            )
         except ValueError as exc:
             self._warn(str(exc))
             return

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from slime_automation.engine.models import KEYS, WorkflowStep
+from slime_automation.engine.models import CONDITION_WAIT, KEYS, WorkflowStep
 from slime_automation.ui.pages.settings import (
     read_creation_defaults,
     read_retry_default,
@@ -116,9 +116,11 @@ class StepEditor(QDialog):
         preferences = Path.cwd() / ".slime-automation" / "preferences.json"
         default_timeout = read_creation_defaults(preferences)[1] if step is None else 30
         default_retry = read_retry_default(preferences) if step is None else 0
+        self.default_timeout = default_timeout
         self.timeout = self._decimal(
-            0.000001, 3600, 30, source.get("timeout", default_timeout)
+            0, 3600, 30, source.get("timeout", self._usual_timeout())
         )
+        self._limit_timeout()
         self.seconds = self._decimal(0.000001, 3600, 1, source.get("seconds", 1))
         self.threshold.setSingleStep(0.05)
         self.timeout.setSingleStep(1)
@@ -188,7 +190,7 @@ class StepEditor(QDialog):
         buttons.accepted.connect(self.validate_and_accept)
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
-        self.action.currentTextChanged.connect(self._update_visibility)
+        self.action.currentTextChanged.connect(self._action_changed)
         for key, spin in (
             ("threshold", self.threshold),
             ("timeout", self.timeout),
@@ -211,6 +213,29 @@ class StepEditor(QDialog):
             self.error.setText(
                 "Some values exceed displayed precision. Unchanged values are preserved; edit a field to replace its value."
             )
+        self._update_visibility()
+
+    def _usual_timeout(self) -> float:
+        """The time to show when the step does not say how long it waits."""
+        action = self.action.currentText()
+        if action != "condition":
+            return self.default_timeout
+        saved = self.original and self.original.get("action") == action
+        return 0 if saved else CONDITION_WAIT  # a saved one without it checks once
+
+    def _limit_timeout(self) -> None:
+        condition = self.action.currentText() == "condition"
+        self.timeout.setMinimum(0 if condition else 0.000001)
+
+    def _action_changed(self, action: str) -> None:
+        self._limit_timeout()
+        if "timeout" not in self._dirty_numbers:
+            original = self.original or {}
+            same = original.get("action") == action and "timeout" in original
+            self.timeout.setValue(
+                original["timeout"] if same else self._usual_timeout()
+            )
+            self._dirty_numbers.discard("timeout")
         self._update_visibility()
 
     def _reference(self, combo) -> str:
@@ -278,11 +303,23 @@ class StepEditor(QDialog):
             "tap_center": set(),
             "press_key": {"key"},
             "wait": {"seconds"},
-            "condition": {"template", "threshold", "roi", "then", "otherwise"},
+            "condition": {
+                "template",
+                "threshold",
+                "roi",
+                "timeout",
+                "then",
+                "otherwise",
+            },
             "loop": {"count", "loop_steps"},
             "run_workflow": {"workflow"},
             "stop": set(),
         }[action]
+        self.rows["timeout"][0].setText(
+            "Wait up to (seconds, 0 checks once)"
+            if action == "condition"
+            else "Timeout (seconds)"
+        )
         for key, (label, widget) in self.rows.items():
             label.setVisible(key in keys)
             widget.setVisible(key in keys)
@@ -368,6 +405,7 @@ class StepEditor(QDialog):
                 data["duration_ms"] = self._number("duration_ms", self.duration)
         if action == "condition":
             data.update(
+                timeout=self._number("timeout", self.timeout),
                 then=deepcopy(self.branches["then"]),
                 otherwise=deepcopy(self.branches["otherwise"]),
             )

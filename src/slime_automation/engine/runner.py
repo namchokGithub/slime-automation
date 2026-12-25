@@ -399,9 +399,16 @@ class WorkflowRunner:
                 if match is None:
                     raise WorkflowError(f"Template not detected: {step.template}")
             elif isinstance(step, Condition):
-                match = self._detect(
-                    serial, step.template, step.threshold, deadline, step.roi
-                )
+                give_up = time.monotonic() + step.timeout
+                while True:
+                    match = self._detect(
+                        serial, step.template, step.threshold, deadline, step.roi
+                    )
+                    remaining = give_up - time.monotonic()
+                    if match is not None or remaining <= 0:
+                        break
+                    # The last wait is shorter, so there is a check at the limit.
+                    self._wait(min(self.poll_interval, remaining), serial, deadline)
                 found = match is not None
                 self._report_detection(
                     step,

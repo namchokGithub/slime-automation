@@ -16,6 +16,9 @@ Coordinate = Annotated[int, Field(ge=0, le=100000)]
 Pixels = Annotated[int, Field(ge=1, le=100000)]
 
 
+# How long a new condition waits for its image before it takes the Else branch.
+CONDITION_WAIT = 5.0
+
 # Android key names that a step can press, with the text to show for each one.
 KEYS = {
     "BACK": "Back",
@@ -119,8 +122,22 @@ class Condition(Step):
     template: Identifier
     roi: list[Coordinate] | None = Field(default=None, min_length=4, max_length=4)
     threshold: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
+    timeout: float = Field(
+        default=0,
+        ge=0,
+        le=3600,
+        allow_inf_nan=False,
+        description="Seconds to wait for the image; 0 checks the screen once.",
+    )
     then: list[WorkflowStep] = Field(default_factory=list, max_length=100)
     otherwise: list[WorkflowStep] = Field(default_factory=list, max_length=100)
+
+    @model_serializer(mode="wrap")
+    def omit_default_enabled(self, handler) -> dict:
+        data = super().omit_default_enabled(handler)
+        if data.get("timeout") == 0:
+            del data["timeout"]
+        return data
 
 
 class Loop(Step):
