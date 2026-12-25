@@ -5,6 +5,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from builder_steps import add_wait
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -28,10 +29,12 @@ def test_each_pane_says_how_to_start(shown):
     assert shown.image_placeholder.isVisible()
     assert not shown.canvas_tools.isVisible() and not shown.add_button.isVisible()
     shown.new_flow("daily", "Daily")
-    assert shown.no_steps_box.isVisible() and shown.add_button.isVisible()
-    assert not shown.no_flow_box.isVisible() and not shown.no_settings_box.isVisible()
-    shown.add_wait(1)
+    assert shown.no_steps_box.isVisible() and not shown.add_button.isVisible()
+    assert not shown.no_flow_box.isVisible() and not shown.inspector.isVisible()
+    add_wait(shown, 1)
     assert shown.step_list.isVisible() and not shown.no_steps_box.isVisible()
+    assert shown.add_button.isVisible()
+    assert shown.inspector.isVisible() and not shown.no_settings_box.isVisible()
     shown.load_capture(png(1280, 720))
     assert shown.canvas_tools.isVisible() and not shown.image_placeholder.isVisible()
 
@@ -51,7 +54,7 @@ def test_shortcuts_move_copy_and_delete_the_selected_step(shown):
     shown.confirm_delete = lambda label: True
     shown.new_flow("daily", "Daily")
     for seconds in (1, 2, 3):
-        shown.add_wait(seconds)
+        add_wait(shown, seconds)
 
     def order():
         return [item.seconds for item in shown.draft.items]
@@ -72,8 +75,8 @@ def test_shortcuts_move_copy_and_delete_the_selected_step(shown):
 
 def test_step_commands_match_the_selected_row(shown):
     shown.new_flow("daily", "Daily")
-    shown.add_wait(1)
-    shown.add_wait(2)
+    add_wait(shown, 1)
+    add_wait(shown, 2)
     shown.step_list.setCurrentRow(0)
     assert not shown.up_action.isEnabled() and shown.down_action.isEnabled()
     shown.step_list.setCurrentRow(1)
@@ -86,6 +89,7 @@ def test_step_commands_match_the_selected_row(shown):
 def test_an_area_for_one_step_is_drawn_once(shown):
     home(shown)
     shown.new_flow("daily", "Daily")
+    shown.add_step("tap_image")
     shown._clicked(120, 115)
     shown.select_tool.click()
     shown.advanced_button.setChecked(True)
@@ -100,6 +104,7 @@ def test_an_area_for_one_step_is_drawn_once(shown):
 def test_select_cancels_a_pending_area(shown):
     home(shown)
     shown.new_flow("daily", "Daily")
+    shown.add_step("tap_image")
     shown.role_buttons["next"].click()
     shown.select_tool.click()
     assert shown.draw_role == "new" and not shown.role_buttons["next"].isChecked()
@@ -181,8 +186,10 @@ def test_dry_run_explains_a_screen_that_did_not_change(
     explained,
 ):
     app, page, adapter, _ = setup  # noqa: F811
-    page.step_timeout.setValue(0.5)
     add_steps(page, 2)
+    for row in (0, 1):
+        page.step_list.setCurrentRow(row)
+        page.step_timeout.setValue(0.5)
     adapter.missing = {f"daily__s0{missing}_target"}
     page.run_flow(dry_run=True)
     finish(app, page)

@@ -4,14 +4,27 @@ import html
 import logging
 import re
 import time
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
-from PySide6.QtCore import QLocale, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QLocale,
+    QPoint,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    QThread,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -65,7 +78,6 @@ from slime_automation.engine.flow_builder import (
     UNCHECKED_KINDS,
     FlowDraft,
     LockedStep,
-    Role,
     VisualStep,
     box_center,
     copy_step,
@@ -172,7 +184,23 @@ ACTIONS = {
     "run_flow": "Run Flow",
 }
 UNSAVED_FLOW_DATA = "__unsaved__"
+TAP_KINDS = ("tap_image", "tap_point")
+MAX_UNDO = 100
 INPUT_ACTIONS = ("tap", "tap_template", "swipe", "tap_center", "press_key")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """The editable state of a flow, for Undo and Redo.
+
+    Steps are replaced rather than changed, so copies of the list are enough.
+    """
+
+    items: list[VisualStep | LockedStep]
+    resolution: tuple[int, int] | None
+    timeout: float
+    images: dict[str, bytes]
+    row: int
 
 
 def to_qimage(image: NDArray[np.uint8]) -> QImage:
@@ -264,6 +292,7 @@ class FitCropView(CropView):
     """Crop view that fits by default and supports zoom in/out, 100%, and pan."""
 
     clicked = Signal(int, int)
+    menu_requested = Signal(int, int, QPoint)  # image position, screen position
 
     def __init__(self, image: QImage) -> None:
         super().__init__(image)
@@ -339,6 +368,13 @@ class FitCropView(CropView):
             self.clicked.emit(int(position.x()), int(position.y()))
             return
         super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        position = self.mapToScene(event.pos())
+        self.menu_requested.emit(
+            int(position.x()), int(position.y()), event.globalPos()
+        )
+        event.accept()
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -420,14 +456,14 @@ class FlowBuilderPage(QWidget):
         self.screen: Screen | None = None
         self.new_image = False  # True until the image is loaded from a saved Screen
         self.screen_buttons: list[Template] = []
-        self.picks: dict[str, Template] = {}
         self.current_button: Template | None = None
+        self.unused_button: Template | None = None  # chosen before adding its step
         self.redrawing: Template | None = None
-        self._marker_picked = False
-        self._loaded_roles: set[str] = set()  # settings copied from the selected step
-        self.cond_then: list[dict] = []
-        self.cond_else: list[dict] = []
-        self.repeat_steps: list[dict] = []
+        self._read_images: dict[str, Template] | None = None  # see _reading_once
+        self._loading = False  # True while the settings show another step
+        self.undo_stack: list[Snapshot] = []
+        self.redo_stack: list[Snapshot] = []
+        self._undo_key = ""  # the setting that the last change belongs to
         self.dirty = False
         self.adb_worker: AdbWorker | None = None
         self.view: CropView | None = None
@@ -440,8 +476,10 @@ class FlowBuilderPage(QWidget):
         self._build()
         self._build_run_bar()
         self._show_pane_content()
+        self._show_undo()
         self.refresh()
         self._refresh_screens()
+        self._show_step()
         saved = read_target_resolution(self.settings_path)
         self.set_target_resolution(saved)
 
@@ -487,6 +525,27 @@ class FlowBuilderPage(QWidget):
         layout.addWidget(self._section(title))
         return dialog, layout
 
+    def _add_step_button(self) -> QPushButton:
+        button = QPushButton("+ Step")
+        button.setToolTip("Add a step after the selected one")
+        menu = self._kinds_menu(button, lambda kind: self.add_step(kind))
+        menu.addSeparator()
+        menu.addAction("From another flow…").triggered.connect(
+            lambda _checked=False: self._ask_copies()
+        )
+        button.setMenu(menu)
+        return button
+
+    @staticmethod
+    def _kinds_menu(parent: QWidget, add: Callable[[str], None]) -> QMenu:
+        menu = QMenu(parent)
+        for kind, title in ACTIONS.items():
+            # A single "&" would mark a shortcut letter instead of being shown.
+            menu.addAction(title.replace("&", "&&")).triggered.connect(
+                lambda _checked=False, k=kind: add(k)
+            )
+        return menu
+
     @staticmethod
     def _empty_state(title: str, text: str, *buttons: QPushButton) -> QWidget:
         """What a pane shows while it has nothing to edit, and how to start."""
@@ -501,6 +560,7 @@ class FlowBuilderPage(QWidget):
             label.setObjectName(name)
             label.setWordWrap(True)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setTextFormat(Qt.TextFormat.PlainText)
             layout.addWidget(label)
         row = QHBoxLayout()
         row.addStretch()
@@ -542,6 +602,7 @@ class FlowBuilderPage(QWidget):
         self.flow_menu_button = self._more_button(
             "Flow settings and actions",
             ("Flow settings…", self._edit_flow_settings),
+            ("Redo", self.redo),
             ("Rename…", self._rename_flow),
             ("Duplicate…", self._ask_duplicate_flow),
             ("Delete", self._delete_flow),
@@ -575,6 +636,19 @@ class FlowBuilderPage(QWidget):
         header.addWidget(self.flow_select, 1)
         header.addWidget(self.new_button)
         header.addWidget(self.flow_menu_button)
+        self.undo_button = QPushButton("Undo")
+        self.undo_button.setToolTip("Undo the last change to the steps (Ctrl+Z)")
+        self.undo_button.clicked.connect(self.undo)
+        header.addWidget(self.undo_button)
+        for keys, slot in (
+            (QKeySequence.StandardKey.Undo, self.undo),
+            (QKeySequence.StandardKey.Redo, self.redo),
+        ):
+            action = QAction(self)
+            action.setShortcuts(keys)
+            action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            action.triggered.connect(slot)
+            self.addAction(action)
         header.addWidget(self.save_button)
         layout.addWidget(header_card)
 
@@ -588,12 +662,8 @@ class FlowBuilderPage(QWidget):
         steps_header = QHBoxLayout()
         steps_header.addWidget(self._section("Steps"))
         steps_header.addStretch()
-        self.add_from_flow_button = QPushButton("Add from flow…")
-        self.add_from_flow_button.setToolTip(
-            "Copy steps of other saved flows after the selected step."
-        )
-        self.add_from_flow_button.clicked.connect(self._ask_copies)
-        steps_header.addWidget(self.add_from_flow_button)
+        self.add_button = self._add_step_button()
+        steps_header.addWidget(self.add_button)
         left.addLayout(steps_header)
         self.step_list = QListWidget()
         self.step_list.setObjectName("stepList")
@@ -622,8 +692,8 @@ class FlowBuilderPage(QWidget):
         )
         self.no_steps_box = self._empty_state(
             "No steps yet",
-            "Choose an action on the right, click a Button on the image if the "
-            "action needs one, then click Add step.",
+            "Add a step, then click a Button on the image or draw one.",
+            self._add_step_button(),
         )
         left.addWidget(self.no_flow_box, 1)
         left.addWidget(self.no_steps_box, 1)
@@ -772,8 +842,7 @@ class FlowBuilderPage(QWidget):
         settings.addWidget(self._section("Step settings"))
         self.step_name = QLineEdit()
         self.step_name.setPlaceholderText("Optional step name (e.g. Open Daily)")
-        self._loaded_name = ""  # the name of the selected step, not of a new one
-        self.step_name.textEdited.connect(self._name_typed)
+        self.step_name.setMaxLength(120)
         self.action = QComboBox()
         self.action.setAccessibleName("Action")
         for kind, title in ACTIONS.items():
@@ -808,9 +877,9 @@ class FlowBuilderPage(QWidget):
         cond_layout.setContentsMargins(0, 0, 0, 0)
         cond_layout.setSpacing(8)
         self.edit_then_button = QPushButton("Then: 0 step(s) · Edit")
-        self.edit_then_button.clicked.connect(lambda: self._edit_branch("then"))
+        self.edit_then_button.clicked.connect(lambda: self._edit_branch("then_steps"))
         self.edit_else_button = QPushButton("Else: 0 step(s) · Edit")
-        self.edit_else_button.clicked.connect(lambda: self._edit_branch("else"))
+        self.edit_else_button.clicked.connect(lambda: self._edit_branch("else_steps"))
         cond_layout.addWidget(self.edit_then_button)
         cond_layout.addWidget(self.edit_else_button)
         self.condition_box.hide()
@@ -831,7 +900,7 @@ class FlowBuilderPage(QWidget):
         self.repeat_count.setValue(2)
         repeat_label.setBuddy(self.repeat_count)
         self.repeat_button = QPushButton("Steps: 0 step(s) · Edit")
-        self.repeat_button.clicked.connect(self._edit_repeat)
+        self.repeat_button.clicked.connect(lambda: self._edit_branch("repeat_steps"))
         for widget in (repeat_label, self.repeat_count, self.repeat_button):
             repeat_layout.addWidget(widget)
         self.step_timeout = QDoubleSpinBox()
@@ -846,6 +915,10 @@ class FlowBuilderPage(QWidget):
         self.threshold.setValue(0.8)
         for spin in (self.step_timeout, self.threshold):
             spin.setMinimumWidth(110)
+        self.problem_label = QLabel()
+        self.problem_label.setObjectName("stepProblem")
+        self.problem_label.setWordWrap(True)
+        settings.addWidget(self.problem_label)
         name_label = QLabel("Step name")
         name_label.setBuddy(self.step_name)
         settings.addWidget(name_label)
@@ -916,17 +989,7 @@ class FlowBuilderPage(QWidget):
         advanced.addLayout(limits)
         self.advanced_box.hide()
         settings.addWidget(self.advanced_box)
-        for changed in (
-            self.check_other.toggled,
-            self.has_next.toggled,
-            self.step_timeout.valueChanged,
-            self.threshold.valueChanged,
-        ):
-            changed.connect(self._name_advanced_changes)
-        self.action.currentIndexChanged.connect(self._action_changed)
-        self._action_changed()
-        self.check_other.clicked.connect(lambda: self._loaded_roles.discard("check"))
-        self.has_next.clicked.connect(lambda: self._loaded_roles.discard("next"))
+        self._connect_settings()
 
         self.step_preview_box = QWidget()
         self.step_preview_box.setObjectName("cardSection")
@@ -934,8 +997,7 @@ class FlowBuilderPage(QWidget):
         preview_outer.setContentsMargins(0, 4, 0, 0)
         preview_outer.setSpacing(6)
         preview_hint = QLabel(
-            "Images of the selected step. To replace one, draw its area in "
-            "Advanced settings, then click Update selected step."
+            "Images of this step"
         )
         preview_hint.setObjectName("hint")
         preview_hint.setWordWrap(True)
@@ -969,32 +1031,19 @@ class FlowBuilderPage(QWidget):
         self.step_preview_box.hide()
         settings.addWidget(self.step_preview_box)
 
-        self.step_buttons = QWidget()
-        self.step_buttons.setObjectName("cardSection")
-        step_buttons = QVBoxLayout(self.step_buttons)
-        self.add_button = QPushButton("Add step")
-        self.add_button.setObjectName("primaryButton")
-        self.add_button.clicked.connect(self.add_step)
-        self.update_button = QPushButton("Update selected step")
-        self.update_button.clicked.connect(self.update_step)
-        step_buttons.addWidget(self.add_button)
-        step_buttons.addWidget(self.update_button)
         settings.addStretch(1)
         self.inspector = QScrollArea()
         self.inspector.setWidgetResizable(True)
         self.inspector.setWidget(settings_card)
-        # The step buttons stay visible while the settings scroll.
         settings_pane, pane = self._card()
         settings_pane.setObjectName("builderPane")
         settings_pane.setMinimumWidth(245)
         pane.setContentsMargins(0, 0, 0, 0)
         pane.addWidget(self.inspector, 1)
         self.no_settings_box = self._empty_state(
-            "Step settings", "Open or create a flow to add and edit steps."
+            "No step is selected", "Select a step to change it."
         )
         pane.addWidget(self.no_settings_box, 1)
-        step_buttons.setContentsMargins(14, 0, 14, 12)
-        pane.addWidget(self.step_buttons)
         splitter.addWidget(settings_pane)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -1015,7 +1064,7 @@ class FlowBuilderPage(QWidget):
             self.save_button,
             self.flow_timeout,
             self.step_list,
-            self.add_from_flow_button,
+            self.add_button,
             self.key_choice,
             self.wait_seconds,
             self.screen_select,
@@ -1039,8 +1088,10 @@ class FlowBuilderPage(QWidget):
             self.flow_choice,
             self.repeat_count,
             self.repeat_button,
-            self.add_button,
-            self.update_button,
+            self.check_other,
+            self.has_next,
+            self.step_timeout,
+            self.threshold,
         ]
 
     def _build_step_actions(self) -> None:
@@ -1059,7 +1110,18 @@ class FlowBuilderPage(QWidget):
             [QKeySequence(Qt.Key.Key_Delete), QKeySequence(Qt.Key.Key_Backspace)]
         )
         self.delete_action.triggered.connect(self._confirm_delete_step)
+        self.insert_actions = []
+        for title, offset in (("Insert before", 0), ("Insert after", 1)):
+            action = QAction(title, self)
+            action.setMenu(
+                self._kinds_menu(
+                    self,
+                    lambda kind, o=offset: self.add_step(kind, self._selected() + o),
+                )
+            )
+            self.insert_actions.append(action)
         self.step_actions = (
+            *self.insert_actions,
             self.duplicate_action,
             self.up_action,
             self.down_action,
@@ -1074,6 +1136,8 @@ class FlowBuilderPage(QWidget):
 
     def _update_step_actions(self, *_args) -> None:
         row, count = self._selected(), self.step_list.count()
+        for action in self.insert_actions:
+            action.setEnabled(row >= 0)
         self.duplicate_action.setEnabled(row >= 0)
         self.delete_action.setEnabled(row >= 0)
         self.up_action.setEnabled(row > 0)
@@ -1087,10 +1151,7 @@ class FlowBuilderPage(QWidget):
         self.no_steps_box.setVisible(has_flow and not has_steps)
         self.step_list.setVisible(has_steps)
         self.steps_hint.setVisible(has_steps)
-        self.add_from_flow_button.setVisible(has_flow)
-        self.no_settings_box.setVisible(not has_flow)
-        self.inspector.setVisible(has_flow)
-        self.step_buttons.setVisible(has_flow)
+        self.add_button.setVisible(has_steps)
         self._update_step_actions()
 
     def _show_image_controls(self) -> None:
@@ -1249,7 +1310,7 @@ class FlowBuilderPage(QWidget):
         self.expected = None
         self.pending_images = {}
         self.dirty = True
-        self._reset_step_editor()
+        self._clear_undo()
         self.flow_timeout.setValue(self.draft.timeout)
         self._show_unsaved_in_select()
         self._render_steps()
@@ -1274,7 +1335,8 @@ class FlowBuilderPage(QWidget):
         self.expected = expected
         self.pending_images = {}
         self.dirty = False
-        self._reset_step_editor()
+        self._clear_undo()
+        self.unused_button = None
         self.flow_timeout.setValue(self.draft.timeout)
         self._remove_unsaved_from_select()
         index = self.flow_select.findData(str(path))
@@ -1402,7 +1464,7 @@ class FlowBuilderPage(QWidget):
         self.expected = None
         self.pending_images = {}
         self.dirty = False
-        self._reset_step_editor()
+        self._clear_undo()
         self.refresh()
         self._render_steps()
         self._done(f"Deleted '{name}'.")
@@ -1532,6 +1594,7 @@ class FlowBuilderPage(QWidget):
 
     def _timeout_changed(self, value: float) -> None:
         if self.draft is not None and self.draft.timeout != value:
+            self._remember("timeout")
             self.draft.timeout = value
             self.dirty = True
 
@@ -1547,6 +1610,9 @@ class FlowBuilderPage(QWidget):
                 status=self.status,
             )
             return False
+        if self._show_unfinished_step():
+            return False
+        self._keep_images_for_undo()
         try:
             entry = save_flow(
                 self.draft,
@@ -1577,7 +1643,7 @@ class FlowBuilderPage(QWidget):
         self.pending_images = {}
         self.dirty = False
         self.refresh()
-        self._render_steps()
+        self._refresh_step_rows()
 
     # ----- images ---------------------------------------------------------------
 
@@ -1732,6 +1798,7 @@ class FlowBuilderPage(QWidget):
         self.new_image = new
         self.screen = screen
         self.current_button = None
+        self.unused_button = None
         self.redrawing = None
         self.boxes = {}
         self.box_items = {}
@@ -1748,6 +1815,7 @@ class FlowBuilderPage(QWidget):
             )
         )
         self.view.clicked.connect(self._clicked)
+        self.view.menu_requested.connect(self._show_menu_for_button)
         self.image_area.addWidget(self.view, 1)
         self._show_image_controls()
         self.button_items: list = []
@@ -1844,56 +1912,59 @@ class FlowBuilderPage(QWidget):
     # ----- boxes and steps ------------------------------------------------------
 
     def _clear_boxes(self) -> None:
+        """Forget the areas drawn for the step that was selected."""
         self.boxes = {}
-        self.picks = {}
-        if self._marker_picked:
-            self.check_other.setChecked(False)
-            self._marker_picked = False
+        self.unused_button = None
         self._draw_roles()
-
-    def _reset_step_editor(self) -> None:
-        self._clear_boxes()
-        self._load_name("")
-        self.cond_then = []
-        self.cond_else = []
-        self.repeat_steps = []
-        self._update_branch_labels()
-        self._refresh_flow_choice(None)
-        self._refresh_step_previews(None)
 
     def set_box(self, role: str, rect: Rect) -> None:
-        self.boxes[role] = tuple(int(v) for v in rect)
-        self.picks.pop(role, None)
-        self._area_chosen()
-        self._draw_roles()
+        """Use a drawn area as the image of the selected step only."""
+        step = self._selected_step()
+        if step is None or step.kind not in IMAGE_KINDS:
+            self._warn("Select a step that uses an image first.")
+            return
+        if step.kind not in TAP_KINDS:
+            role = ROLE_TARGET
+        rect = tuple(int(v) for v in rect)
+        size = (self.image.shape[1], self.image.shape[0])
+
+        def change(edited: VisualStep, images: dict[str, bytes]) -> None:
+            validate_box(rect, size)
+            png = encode_png(crop(self.image, rect))
+            self._use_area(edited, images, role, png, rect)
+
+        if self._edit_step(change, size=size):
+            self.boxes[role] = rect
+            self._draw_roles()
 
     def _draw_roles(self) -> None:
-        """Outline the areas chosen for the step that is being edited."""
+        """Outline the areas that the selected step uses on this image."""
+        records = self._step_images()
+        used = self._step_buttons(self._selected_step(), records)
         if self.view is not None:
             scene = self.view.scene()
             for item in self.box_items.values():
                 scene.removeItem(item)
             self.box_items = {}
-            shown = dict(self.boxes)
-            if self.screen is not None:
-                for role, button in self.picks.items():
-                    if button.screen == self.screen.id:
-                        shown[role] = button.rect
+            shown = {
+                role: button.rect
+                for role, button in used.items()
+                if self.screen is not None and button.screen == self.screen.id
+            } | self.boxes
             for role, rect in shown.items():
                 pen = QPen(QColor(BOX_COLOURS[role]), 3)
                 pen.setCosmetic(True)
                 item = scene.addRect(QRectF(QRect(*rect)), pen)
                 item.setZValue(3)
                 self.box_items[role] = item
-        chosen = [
-            f"{ROLE_LABELS[role]}: {button.label}"
-            for role, button in self.picks.items()
-        ]
         self.pick_label.setText(
-            " · ".join(chosen) or "Click a Button to use it in the step."
+            " · ".join(
+                f"{ROLE_LABELS[role]}: {button.label}" for role, button in used.items()
+            )
+            or "Click a Button to use it in the step."
         )
         self._show_button_menu()
-        self._refresh_targets()
+        self._refresh_targets(records)
 
     # ----- Screens and Buttons --------------------------------------------------
 
@@ -1968,15 +2039,12 @@ class FlowBuilderPage(QWidget):
             self.library.buttons(self.screen.id) if self.screen is not None else []
         )
         records = {t.id: t for t in self.templates.list()}
-        self.picks = {
-            role: records[button.id]
-            for role, button in self.picks.items()
-            if button.id in records
-        }
         if self.current_button is not None:
             self.current_button = records.get(self.current_button.id)
+        if self.unused_button is not None:
+            self.unused_button = records.get(self.unused_button.id)
         if self.view is None:
-            self._refresh_targets()
+            self._draw_roles()
             return
         scene = self.view.scene()
         for item in self.button_items:
@@ -2012,53 +2080,57 @@ class FlowBuilderPage(QWidget):
             self.button_items += [outline, text]
         self._draw_roles()
 
+    def _button_at(self, x: int, y: int) -> Template | None:
+        """The smallest saved Button at a position on the image."""
+        hits = [b for b in self.screen_buttons if QRect(*b.rect).contains(x, y)]
+        return min(hits, key=lambda b: b.rect[2] * b.rect[3], default=None)
+
     def _clicked(self, x: int, y: int) -> None:
         if self.run_worker is not None:
             return
-        hits = [
-            button
-            for button in self.screen_buttons
-            if QRect(*button.rect).contains(x, y)
-        ]
-        if not hits:
-            self.status.setText("No Button here. Drag to create one.")
+        button = self._button_at(x, y)
+        if button is None:
+            self.status.setText("No Button here. Use Draw target to create one.")
             return
-        button = min(hits, key=lambda b: b.rect[2] * b.rect[3])
         role = self.draw_role
         self.set_draw_role(NEW_BUTTON)
         self._choose_button(ROLE_TARGET if role == NEW_BUTTON else role, button)
 
-    def _choose_button(self, role: str, button: Template) -> None:
-        self._pick(role, button)
-        self._use_role(role)
-        users = self._users(button)
-        self.status.setText(
-            f"{button.label} · "
-            + (f"used by {', '.join(users)}" if users else "not used by any flow")
-        )
-
-    def _pick(self, role: str, button: Template) -> None:
+    def _show_menu_for_button(self, x: int, y: int, position: QPoint) -> None:
+        """Open the Button commands without using the Button in the step."""
+        button = self._button_at(x, y)
+        if button is None or self.run_worker is not None:
+            return
         self.current_button = button
-        self.boxes.pop(role, None)
-        self.picks[role] = button
-        self._area_chosen()
-        if role == ROLE_TARGET:
-            if self._marker_picked:
-                self.picks.pop("check", None)
-                self.check_other.setChecked(False)
-                self._marker_picked = False
-            marker = next(
-                (b for b in self.screen_buttons if b.key == self.screen.marker), None
+        self._show_button_menu()
+        self.button_menu_button.menu().popup(position)
+
+    def _choose_button(self, role: str, button: Template) -> None:
+        """Use a Button in the selected step, or keep it for the next new step."""
+        self.current_button = button
+        users = self._users(button)
+        step = self._selected_step()
+        if step is None or step.kind not in IMAGE_KINDS:
+            self.unused_button = button
+            self._draw_roles()
+            self.status.setText(
+                f"{button.label} · "
+                + (f"used by {', '.join(users)}" if users else "not used by any flow")
+                + (". Add a step to use it." if self.draft is not None else "")
             )
-            if (
-                marker is not None
-                and marker.key != button.key
-                and "check" not in self.picks
-                and "check" not in self.boxes
-            ):
-                self.picks["check"] = marker
-                self.check_other.setChecked(True)
-                self._marker_picked = True
+            return
+        if step.kind not in TAP_KINDS:
+            role = ROLE_TARGET
+        records = self._step_images()
+        if self._edit_step(
+            lambda edited, _images: self._use_button(edited, role, button, records),
+            size=self.screen.resolution,
+        ):
+            self.boxes.pop(role, None)
+            self.status.setText(
+                f"Step {step.number:02d}: {ROLE_LABELS[role].lower()} is now "
+                f"{button.label}."
+            )
         self._draw_roles()
 
     def _dragged(self, rect: Rect) -> None:
@@ -2072,9 +2144,7 @@ class FlowBuilderPage(QWidget):
             elif self.draw_role == NEW_BUTTON:
                 self._create_button(rect)
             else:
-                role = self.draw_role
-                self.set_box(role, rect)
-                self._use_role(role)
+                self.set_box(self.draw_role, rect)
                 self.set_draw_role(NEW_BUTTON)
         except (ValueError, OSError) as exc:
             self._warn(str(exc))
@@ -2103,9 +2173,16 @@ class FlowBuilderPage(QWidget):
         button = self.library.create(
             self.screen, name, rect, encode_png(crop(self.image, rect))
         )
+        self.current_button = button
         self._refresh_buttons()
-        self._pick(ROLE_TARGET, button)
-        self._done(f"Button '{button.label}' saved. Add it as a step or keep drawing.")
+        step = self._selected_step()
+        if step is not None and self._needs_target(step):
+            self._choose_button(ROLE_TARGET, button)
+            self._done(f"Button '{button.label}' saved and used in this step.")
+            return
+        # A complete step keeps its target: the Button is for the next step.
+        self.unused_button = button
+        self._done(f"Button '{button.label}' saved. The next step you add can use it.")
 
     def _chosen_button(self) -> Template | None:
         if self.current_button is None:
@@ -2155,7 +2232,18 @@ class FlowBuilderPage(QWidget):
             updated, error = exc.updated, exc
         saved_open_flow = self.entry_path in [entry.path for entry in updated]
         if self.draft is not None and (error is None or saved_open_flow):
-            move_in_draft(self.draft, area, rect, self.screen.resolution)
+            # Undo must not bring back the old position, so move it there too.
+            items = [
+                item
+                for state in (self.draft, *self.undo_stack, *self.redo_stack)
+                for item in state.items
+            ]
+            move_in_draft(
+                replace(self.draft, items=list({id(i): i for i in items}.values())),
+                area,
+                rect,
+                self.screen.resolution,
+            )
             if saved_open_flow and in_sync:
                 self.expected = self.entry_path.read_bytes()
             self._refresh_step_rows()
@@ -2164,12 +2252,6 @@ class FlowBuilderPage(QWidget):
             notify(self, str(error), "error", status=self.status)
         else:
             self._done(f"'{button.label}' updated in {len(updated)} saved flow(s).")
-
-    def _refresh_step_rows(self) -> None:
-        """Redraw the step list without resetting the step being edited."""
-        self.step_list.blockSignals(True)
-        self._render_steps(self._selected())
-        self.step_list.blockSignals(False)
 
     def _library_action(self, action: Callable[[], str | None]) -> None:
         """Run a Screen or Button change, then refresh; `action` returns a message."""
@@ -2295,29 +2377,17 @@ class FlowBuilderPage(QWidget):
 
     # ----- step images ----------------------------------------------------------
 
-    def _crop_png(self, role: str) -> bytes:
-        rect = self.boxes.get(role)
-        if rect is None:
-            if role == ROLE_TARGET:
-                raise ValueError("Choose a Target or draw the tap area first.")
-            self.advanced_button.setChecked(True)
-            raise ValueError(f"Draw the {ROLE_LABELS[role].lower()} box first.")
-        validate_box(rect, (self.image.shape[1], self.image.shape[0]))
-        return encode_png(crop(self.image, rect))
-
     def _load_template_bytes(self, name: str) -> bytes | None:
         if name in self.pending_images:
             return self.pending_images[name]
+        record = self._step_images().get(name)
         try:
-            for record in self.templates.list():
-                if record.ref == name:
-                    return record.path.read_bytes()
+            return record.path.read_bytes() if record is not None else None
         except OSError:
-            pass
-        return None
+            return None
 
     def _refresh_step_previews(self, step: VisualStep | None) -> None:
-        if self.draft is None or step is None or step.kind == "wait":
+        if self.draft is None or step is None or step.kind not in IMAGE_KINDS:
             self.step_preview_box.hide()
             return
         names = step_templates(self.draft.flow_id, step)
@@ -2342,54 +2412,180 @@ class FlowBuilderPage(QWidget):
                 tile.hide()
         self.step_preview_box.setVisible(any_shown)
 
+    # ----- step settings --------------------------------------------------------
+
+    def _connect_settings(self) -> None:
+        """Every change of a setting changes the selected step at once."""
+
+        def setting(name: str, convert=lambda value: value):
+            def apply(value) -> None:
+                self._edit_step(
+                    lambda step, _images: setattr(step, name, convert(value)), name
+                )
+
+            return apply
+
+        self.step_name.textEdited.connect(setting("label"))
+        self.wait_seconds.valueChanged.connect(setting("seconds"))
+        self.step_timeout.valueChanged.connect(setting("timeout"))
+        self.threshold.valueChanged.connect(
+            setting("threshold", lambda value: round(value, 2))
+        )
+        self.repeat_count.valueChanged.connect(setting("count"))
+        self.key_choice.currentIndexChanged.connect(
+            setting("key", self.key_choice.itemData)
+        )
+        self.flow_choice.currentIndexChanged.connect(
+            setting("workflow", lambda index: self.flow_choice.itemData(index) or "")
+        )
+        self.action.currentIndexChanged.connect(self._action_chosen)
+        self.check_other.toggled.connect(lambda on: self._area_toggled("check", on))
+        self.has_next.toggled.connect(lambda on: self._area_toggled("next", on))
+        for field in (
+            self.step_name,
+            self.action,
+            self.target_select,
+            self.wait_seconds,
+            self.key_choice,
+            self.flow_choice,
+            self.repeat_count,
+            self.step_timeout,
+            self.threshold,
+        ):
+            field.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        """Keep the wheel for scrolling and Ctrl+Z for the steps, not the field."""
+        ignored = event.type() == QEvent.Type.Wheel or (
+            event.type() == QEvent.Type.ShortcutOverride
+            and (
+                event.matches(QKeySequence.StandardKey.Undo)
+                or event.matches(QKeySequence.StandardKey.Redo)
+            )
+        )
+        if ignored:
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
+
     def set_action(self, kind: str) -> None:
         self.action.setCurrentIndex(self.action.findData(kind))
 
-    def _taps(self) -> bool:
-        return self.action.currentData() in ("tap_image", "tap_point")
+    def _action_chosen(self, index: int) -> None:
+        kind = self.action.itemData(index)
+        records = self._step_images()
+        if self._edit_step(
+            lambda step, images: self._change_kind(step, images, kind, records)
+        ):
+            self.boxes = {}
+            self._draw_roles()
 
-    def _load_name(self, name: str) -> None:
-        self.step_name.setText(name)
-        self._loaded_name = name
+    def _area_toggled(self, role: str, on: bool) -> None:
+        def change(step: VisualStep, _images: dict[str, bytes]) -> None:
+            if role == "next":
+                step.has_next = on
+                return
+            target = self._step_buttons(step, self._step_images()).get(ROLE_TARGET)
+            step.has_check = on
+            if step.kind == "tap_point" and target is not None:
+                # Without a separate check, the step looks for its target.
+                if on:
+                    step.refs.pop("check", None)
+                else:
+                    step.refs["check"] = target.ref
 
-    def _name_typed(self, _text: str) -> None:
-        self._loaded_name = ""
+        if not self._edit_step(change):
+            return
+        step = self._selected_step()
+        if on and self._missing_role(step, self._images()) == role:
+            self.set_draw_role(role)
+        elif not on and self.draw_role == role:
+            self.set_draw_role(NEW_BUTTON)
 
-    def _drop_loaded_name(self) -> None:
-        """Do not give the selected step's name to another step."""
-        if self.step_name.text() == self._loaded_name:
-            self._load_name("")
+    def _show_step(self) -> None:
+        """Show the selected step in the settings."""
+        with self._reading_once():
+            self._show_settings(self._selected_step())
 
-    def _action_changed(self, *_args) -> None:
-        kind = self.action.currentData()
-        self._drop_loaded_name()
-        for widget in (self.key_label, self.key_choice):
-            widget.setVisible(kind == "press_key")
-        self.no_check_hint.setVisible(kind in UNCHECKED_KINDS)
-        has_image = kind in IMAGE_KINDS
-        self.condition_box.setVisible(kind == "condition")
-        self.repeat_box.setVisible(kind == "repeat")
-        for widget in (self.wait_label, self.wait_seconds):
-            widget.setVisible(kind == "wait")
-        for widget in (self.flow_label, self.flow_choice):
-            widget.setVisible(kind == "run_flow")
-        for widget in (self.target_label, self.target_select, self.advanced_button):
-            widget.setVisible(has_image)
-        self.advanced_box.setVisible(has_image and self.advanced_button.isChecked())
-        for role, field in (("check", self.check_other), ("next", self.has_next)):
-            field.setVisible(self._taps())
-            self.role_buttons[role].setVisible(self._taps())
+    def _show_settings(self, step: VisualStep | None) -> None:
+        self.no_settings_box.setVisible(step is None)
+        self.inspector.setVisible(step is not None)
+        if step is None:
+            title, text = "No step is selected", "Select a step to change it."
+            if self.draft is None:
+                text = "Open or create a flow to add and edit steps."
+            elif not self.draft.items:
+                text = "Add a step to see its settings here."
+            elif self._selected() >= 0:
+                title = "This step was not made here"
+                text = "It is kept as it is. You can move or delete it."
+            self._set_settings_hint(title, text)
+            self._refresh_step_previews(None)
+            self._draw_roles()
+            return
+        kind = step.kind
+        self._loading = True
+        try:
+            if self.step_name.text() != step.label:
+                self.step_name.setText(step.label)
+            self.set_action(kind)
+            self.wait_seconds.setValue(step.seconds)
+            self.key_choice.setCurrentIndex(self.key_choice.findData(step.key))
+            if kind == "run_flow":
+                self._refresh_flow_choice(step.workflow)
+            self.repeat_count.setValue(step.count)
+            self.step_timeout.setValue(step.timeout)
+            self.threshold.setValue(step.threshold)
+            self.check_other.setChecked(self._checks_other(step, self._step_images()))
+            self.has_next.setChecked(step.has_next)
+        finally:
+            self._loading = False
+        for branch, button, title in (
+            (step.then_steps, self.edit_then_button, "Then"),
+            (step.else_steps, self.edit_else_button, "Else"),
+            (step.repeat_steps, self.repeat_button, "Steps"),
+        ):
+            button.setText(f"{title}: {len(branch)} step(s) · Edit")
+        self._show_fields(kind)
+        images = self._images()
+        problem = self._step_problem(step, images)
+        self.problem_label.setText(problem)
+        self.problem_label.setVisible(bool(problem))
+        if self._missing_role(step, images) in ("check", "next"):
+            self.advanced_button.setChecked(True)
+        self._refresh_step_previews(step)
+        self._draw_roles()
+
+    def _set_settings_hint(self, title: str, text: str) -> None:
+        self.no_settings_box.findChild(QLabel, "emptyTitle").setText(title)
+        self.no_settings_box.findChild(QLabel, "hint").setText(text)
+
+    def _show_fields(self, kind: str) -> None:
+        """Show only the settings that the action needs."""
+        taps, has_image = kind in TAP_KINDS, kind in IMAGE_KINDS
+        for widgets, shown in (
+            ((self.key_label, self.key_choice), kind == "press_key"),
+            ((self.no_check_hint,), kind in UNCHECKED_KINDS),
+            ((self.condition_box,), kind == "condition"),
+            ((self.repeat_box,), kind == "repeat"),
+            ((self.wait_label, self.wait_seconds), kind == "wait"),
+            ((self.flow_label, self.flow_choice), kind == "run_flow"),
+            (
+                (self.target_label, self.target_select, self.advanced_button),
+                has_image,
+            ),
+            ((self.advanced_box,), has_image and self.advanced_button.isChecked()),
+            ((self.check_other, self.role_buttons["check"]), taps),
+            ((self.has_next, self.role_buttons["next"]), taps),
+        ):
+            for widget in widgets:
+                widget.setVisible(shown)
+        self.step_timeout.setEnabled(kind != "condition" and self.run_worker is None)
         if self.draw_role != NEW_BUTTON and not (
-            self._taps() or (has_image and self.draw_role == ROLE_TARGET)
+            taps or (has_image and self.draw_role == ROLE_TARGET)
         ):
             self.set_draw_role(NEW_BUTTON)
-        self.step_timeout.setEnabled(kind != "condition")
         self._name_advanced_changes()
-
-    def _area_chosen(self) -> None:
-        """An area belongs to a step that looks at the screen."""
-        if self.action.currentData() not in IMAGE_KINDS:
-            self.set_action("tap_image")
 
     def _target_chosen(self, index: int) -> None:
         ref = self.target_select.itemData(index)
@@ -2397,52 +2593,29 @@ class FlowBuilderPage(QWidget):
         if button is not None and self.run_worker is None:
             self._choose_button(ROLE_TARGET, button)
 
-    def _refresh_targets(self) -> None:
-        """List the Screen's Buttons and show the one chosen for the step."""
-        picked = self.picks.get(ROLE_TARGET)
+    def _refresh_targets(self, records: dict[str, Template]) -> None:
+        """List the Screen's Buttons and show the target of the selected step."""
+        step = self._selected_step()
+        target = self._step_buttons(step, records).get(ROLE_TARGET)
         self.target_select.clear()
         for button in self.screen_buttons:
             self.target_select.addItem(button.name, button.ref)
         self.target_select.setCurrentIndex(
-            self.target_select.findData(picked.ref) if picked is not None else -1
+            self.target_select.findData(target.ref) if target is not None else -1
         )
-        if picked is not None:
-            text = picked.label
-        elif ROLE_TARGET in self.boxes:
-            text = "Area drawn for this step"
-        elif current := self._current_target():
-            text = f"Current: {current}"
+        if target is not None:
+            text = target.label
+        elif step is not None and not self._needs_target(step):
+            text = (
+                f"{step.point[0]}, {step.point[1]}"
+                if step.kind == "tap_point"
+                else "Area drawn for this step"
+            )
         elif self.screen_buttons:
             text = "Choose a Button…"
         else:
-            text = "No Buttons on this Screen"
+            text = "Draw or select a Button"
         self.target_select.setPlaceholderText(text)
-
-    def _current_target(self) -> str | None:
-        """What the selected step looks for or taps, before any change."""
-        index = self._selected()
-        if self.draft is None or not 0 <= index < len(self.draft.items):
-            return None
-        step = self.draft.items[index]
-        if not isinstance(step, VisualStep) or step.kind not in IMAGE_KINDS:
-            return None
-        try:
-            records = {t.ref: t for t in self.templates.list()}
-        except OSError:
-            return None
-        if step.kind == "tap_point":
-            check = records.get(step.refs.get("check"))
-            for button in records.values():
-                if (
-                    check is not None
-                    and button.rect is not None
-                    and button.screen == check.screen
-                    and box_center(*button.rect) == step.point
-                ):
-                    return button.label
-            return f"{step.point[0]}, {step.point[1]}"
-        ref = step.refs.get("target" if step.kind == "tap_image" else "check")
-        return records[ref].label if ref in records else "image of this step"
 
     def _show_advanced(self, shown: bool) -> None:
         self.advanced_box.setVisible(shown)
@@ -2453,31 +2626,21 @@ class FlowBuilderPage(QWidget):
     def _name_advanced_changes(self, *_args) -> None:
         """Name the settings that differ from the defaults, since they can be hidden."""
         changes = []
-        if self.action.currentData() not in IMAGE_KINDS:
+        kind = self.action.currentData()
+        taps = kind in TAP_KINDS
+        if kind not in IMAGE_KINDS:
             self.advanced_summary.hide()
             return
-        if self._taps() and self.check_other.isChecked():
+        if taps and self.check_other.isChecked():
             changes.append("screen check")
-        if self._taps() and self.has_next.isChecked():
+        if taps and self.has_next.isChecked():
             changes.append("next screen")
-        if self.step_timeout.isEnabled() and self.step_timeout.value() != DEFAULT_WAIT:
+        if kind != "condition" and self.step_timeout.value() != DEFAULT_WAIT:
             changes.append(f"wait {self.step_timeout.value():g} s")
         if round(self.threshold.value(), 2) != SCREEN_THRESHOLD:
             changes.append(f"threshold {self.threshold.value():.2f}")
         self.advanced_summary.setText(" · ".join(changes))
         self.advanced_summary.setVisible(bool(changes))
-
-    def _use_role(self, role: str) -> None:
-        """Turn on the setting that an area chosen on the image needs."""
-        if role == "check":
-            self.check_other.setChecked(True)
-        elif role == "next":
-            self.has_next.setChecked(True)
-
-    def _update_branch_labels(self) -> None:
-        self.edit_then_button.setText(f"Then: {len(self.cond_then)} step(s) · Edit")
-        self.edit_else_button.setText(f"Else: {len(self.cond_else)} step(s) · Edit")
-        self.repeat_button.setText(f"Steps: {len(self.repeat_steps)} step(s) · Edit")
 
     def _callable_flows(self, *, builtin: bool) -> dict[str, str]:
         """Names of the flows the open flow can run without calling itself."""
@@ -2534,171 +2697,218 @@ class FlowBuilderPage(QWidget):
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         return dialog.steps() if accepted else current
 
-    def _edit_branch(self, branch: str) -> None:
-        if branch == "then":
-            self.cond_then = self._edit_steps("Then steps", self.cond_then)
-        else:
-            self.cond_else = self._edit_steps("Else steps", self.cond_else)
-        self._update_branch_labels()
+    def _edit_branch(self, name: str) -> None:
+        """Edit the steps inside the selected step, held in the field `name`."""
+        step = self._selected_step()
+        if step is None:
+            return
+        title = {
+            "then_steps": "Then steps",
+            "else_steps": "Else steps",
+            "repeat_steps": "Steps to repeat",
+        }[name]
+        steps = self._edit_steps(title, getattr(step, name))
+        self._edit_step(lambda edited, _images: setattr(edited, name, list(steps)))
 
-    def _edit_repeat(self) -> None:
-        self.repeat_steps = self._edit_steps("Steps to repeat", self.repeat_steps)
-        self._update_branch_labels()
+    # ----- changing a step ------------------------------------------------------
 
-    def _build_step(
-        self, number: int, existing: VisualStep | None = None
-    ) -> tuple[VisualStep, dict[str, bytes]]:
-        if self.draft is None:
-            raise ValueError("Create or open a flow first.")
-        kind = self.action.currentData()
-        if kind not in IMAGE_KINDS:
-            step = VisualStep(
-                number=number, kind=kind, label=self.step_name.text().strip()
-            )
-            if kind == "wait":
-                step.seconds = self.wait_seconds.value()
-            elif kind == "run_flow":
-                step.workflow = self.flow_choice.currentData() or ""
-            elif kind == "press_key":
-                step.key = self.key_choice.currentData()
-            elif kind == "repeat":
-                step.count = self.repeat_count.value()
-                step.repeat_steps = list(self.repeat_steps)
-            step_data(self.draft.flow_id, step)  # report anything that is missing
-            return step, {}
-        if not self._taps():
-            step = VisualStep(
-                number=number,
-                kind="wait_image",
-                timeout=self.step_timeout.value(),
-                threshold=round(self.threshold.value(), 2),
-                label=self.step_name.text().strip(),
-            )
-            if self.action.currentData() == "condition":
-                step = replace(
-                    step,
-                    kind="condition",
-                    timeout=DEFAULT_WAIT,
-                    then_steps=list(self.cond_then),
-                    else_steps=list(self.cond_else),
-                )
-            button = self.picks.get("target") or self.picks.get("check")
-            if button is not None:
-                step.refs["check"] = button.ref
-                step.roi = self._search_area(button)
-                return step, {}
-            name = step_templates(self.draft.flow_id, step)["check"]
-            for role in ("target", "check"):
-                if role in self.boxes:
-                    if self.image is None:
-                        raise ValueError("Open a screenshot first.")
-                    return step, {name: self._crop_png(role)}
-            if existing is not None and existing.kind in IMAGE_KINDS:
-                # The step may have been a tap: keep the image it looked for.
-                old = step_templates(self.draft.flow_id, existing)
-                role = "target" if "target" in old else "check"
-                if role in existing.refs:
-                    step.refs["check"] = existing.refs[role]
-                    step.roi = existing.roi
-                    return step, {}
-                kept = self._load_template_bytes(old[role])
-                if kept is not None:
-                    return step, {name: kept}
-            if self.image is None:
-                raise ValueError("Open a screenshot first.")
-            raise ValueError("Choose a Target or draw the image to look for first.")
-        point_mode = self.action.currentData() == "tap_point"
-        step = VisualStep(
-            number=number,
-            kind="tap_point" if point_mode else "tap_image",
-            timeout=self.step_timeout.value(),
-            threshold=round(self.threshold.value(), 2),
-            has_check=self.check_other.isChecked() and not point_mode,
-            has_next=self.has_next.isChecked(),
-            label=self.step_name.text().strip(),
-        )
+    def _selected_step(self) -> VisualStep | None:
+        index = self._selected()
+        if self.draft is None or not 0 <= index < len(self.draft.items):
+            return None
+        item = self.draft.items[index]
+        return item if isinstance(item, VisualStep) else None
+
+    def _edit_step(
+        self,
+        change: Callable[[VisualStep, dict[str, bytes]], None],
+        key: str = "",
+        *,
+        size: tuple[int, int] | None = None,
+    ) -> bool:
+        """Change the selected step; `change` also fills in the images it adds.
+
+        Changes in a row with the same `key` are undone together. `size` is the
+        size of the screenshot that a new area or Button is on.
+        """
+        step = self._selected_step()
+        if self._loading or step is None or self.run_worker is not None:
+            return False
+        with self._reading_once():
+            return self._apply_change(step, change, key, size)
+
+    def _apply_change(self, step: VisualStep, change, key: str, size) -> bool:
+        edited, images = deepcopy(step), {}
+        try:
+            change(edited, images)
+            resolution = self.draft.resolution
+            if size or (edited.refs, edited.nested) != (step.refs, step.nested):
+                resolution = self._resolution_with(edited, images, size)
+        except (ValueError, OSError) as exc:
+            self._warn(str(exc))
+            self._show_step()
+            return False
+        if edited == step and not images:
+            return False
+        self._remember(f"{step.number}:{key}" if key else "")
+        index = self._selected()
+        self.draft.items[index] = edited
+        self.draft.resolution = resolution
+        self.pending_images.update(images)
+        self.dirty = True
+        self._update_row(index)
+        self._show_step()
+        return True
+
+    def _step_buttons(
+        self, step: VisualStep | None, records: dict[str, Template]
+    ) -> dict[str, Template]:
+        """The saved Buttons that a step uses, by role."""
+        if step is None or step.kind not in IMAGE_KINDS:
+            return {}
         names = step_templates(self.draft.flow_id, step)
+        found = {
+            role: records[name]
+            for role, name in names.items()
+            if name in records and records[name].rect is not None
+        }
+        if step.kind in ("wait_image", "condition"):
+            return {ROLE_TARGET: found["check"]} if "check" in found else {}
+        if step.kind == "tap_point" and "check" in found:
+            check = found["check"]
+            target = next(
+                (
+                    button
+                    for button in (check, *records.values())
+                    if button.rect is not None
+                    and button.screen == check.screen
+                    and box_center(*button.rect) == step.point
+                ),
+                None,
+            )
+            if target is not None:
+                found[ROLE_TARGET] = target
+                if target.ref == check.ref:
+                    del found["check"]
+        return found
 
-        def crop_or_keep(role: Role, fallback_role: Role | None = None) -> bytes:
-            if role in self.boxes:
-                if self.image is None:
-                    raise ValueError("Open a screenshot first.")
-                return self._crop_png(role)
-            if existing is not None:
-                existing_name = names.get(role)
-                if existing_name:
-                    kept = self._load_template_bytes(existing_name)
-                    if kept is not None:
-                        return kept
-                if fallback_role is not None:
-                    old_names = step_templates(self.draft.flow_id, existing)
-                    fallback_name = old_names.get(fallback_role)
-                    if fallback_name:
-                        kept = self._load_template_bytes(fallback_name)
-                        if kept is not None:
-                            return kept
-            if self.image is None:
-                raise ValueError("Open a screenshot first.")
-            return self._crop_png(role)
+    def _checks_other(self, step: VisualStep, records: dict[str, Template]) -> bool:
+        """Whether a tap looks for something other than its target first."""
+        if step.kind == "tap_point" and not step.has_check:
+            return {"target", "check"} <= self._step_buttons(step, records).keys()
+        return step.kind in TAP_KINDS and step.has_check
 
-        def shared(role: Role) -> bool:
-            """Use a picked Button, or keep the one the step already has."""
-            if role in self.picks:
-                step.refs[role] = self.picks[role].ref
-            elif role not in self.boxes and existing and role in existing.refs:
-                step.refs[role] = existing.refs[role]
-            return role in step.refs
-
-        crops: dict[Role, bytes] = {}
-        if point_mode and "target" not in self.boxes and self._point_button(existing):
-            button = self._point_button(existing)
-            step.point = box_center(*button.rect)
-            wants_check = self.check_other.isChecked()
-            if wants_check and "check" in self.boxes:
-                crops["check"] = self._crop_png("check")
-            elif not (wants_check and shared("check")):
-                step.refs["check"] = button.ref
-        elif point_mode:
-            if "target" in self.boxes:
-                if self.image is None:
-                    raise ValueError("Open a screenshot first.")
-                target = self._crop_png("target")
-                step.point = box_center(*self.boxes["target"])
-            elif existing is not None and existing.point is not None:
-                step.point = existing.point
-                target = None
-            else:
-                if self.image is None:
-                    raise ValueError("Open a screenshot first.")
-                target = self._crop_png("target")
-                step.point = box_center(*self.boxes["target"])
-            if (self.check_other.isChecked() or target is None) and shared("check"):
-                pass
-            elif self.check_other.isChecked() and "check" in self.boxes:
-                crops["check"] = self._crop_png("check")
-            elif target is not None and not self.check_other.isChecked():
-                crops["check"] = target
-            else:
-                crops["check"] = crop_or_keep("check", fallback_role="target")
+    def _use_button(
+        self,
+        step: VisualStep,
+        role: str,
+        button: Template,
+        records: dict[str, Template],
+    ) -> None:
+        if role == "next":
+            step.has_next = True
+            step.refs["next"] = button.ref
+            return
+        if role == "check":
+            target = self._step_buttons(step, records).get(ROLE_TARGET)
+            step.has_check = target is None or target.ref != button.ref
+            step.refs["check"] = button.ref
+            return
+        if step.kind not in TAP_KINDS:
+            step.refs["check"] = button.ref
+            step.roi = self._search_area(button)
+            return
+        screen = self.library.screens.get(button.screen)
+        separate = self._checks_other(step, records)
+        check = records.get(step.refs.get("check"))
+        if step.kind == "tap_image":
+            step.refs["target"] = button.ref
+            step.roi = self._search_area(button)
         else:
-            if shared("target"):
-                step.roi = (
-                    self._search_area(self.picks["target"])
-                    if "target" in self.picks
-                    else existing.roi
+            step.point = box_center(*button.rect)
+        if separate and (
+            "check" not in step.refs
+            or (
+                check is not None
+                and check.screen == button.screen
+                and check.ref != button.ref
+            )
+        ):
+            step.has_check = True  # keep the check that the step already has
+            return
+        marker = next((b for b in records.values() if b.key == screen.marker), None)
+        if marker is None or not screen.marker or marker.ref == button.ref:
+            marker = None
+        step.has_check = marker is not None
+        if marker is not None:
+            step.refs["check"] = marker.ref
+        elif step.kind == "tap_point":
+            step.refs["check"] = button.ref
+        else:
+            step.refs.pop("check", None)
+
+    def _use_area(
+        self,
+        step: VisualStep,
+        images: dict[str, bytes],
+        role: str,
+        png: bytes,
+        rect: Rect,
+    ) -> None:
+        """Give a step its own image, cut from the screenshot."""
+        separate = self._checks_other(step, self._step_images())
+        own = role
+        if role == ROLE_TARGET:
+            step.roi = None
+            if step.kind == "tap_point":
+                step.point = box_center(*rect)
+                step.has_check = separate
+                if separate:
+                    return
+            if step.kind != "tap_image":
+                own = "check"
+        elif role == "check":
+            step.has_check = True
+        else:
+            step.has_next = True
+        step.refs.pop(own, None)
+        images[template_name(self.draft.flow_id, step.number, own)] = png
+
+    def _change_kind(
+        self,
+        step: VisualStep,
+        images: dict[str, bytes],
+        kind: str,
+        records: dict[str, Template],
+    ) -> None:
+        """Change the action, and keep the target when the new action has one."""
+        separate = self._checks_other(step, records)
+        target = self._step_buttons(step, records).get(ROLE_TARGET)
+        own = None
+        if target is None and step.kind in IMAGE_KINDS:
+            role = ROLE_TARGET if step.kind == "tap_image" else "check"
+            if role not in step.refs and not (step.kind == "tap_point" and separate):
+                own = self._load_template_bytes(
+                    template_name(self.draft.flow_id, step.number, role)
                 )
-            else:
-                crops["target"] = crop_or_keep("target")
-            if step.has_check and not shared("check"):
-                crops["check"] = crop_or_keep("check")
-            if step.has_check and step.refs.get("check") == names["target"]:
-                step.has_check = False
-            if "check" in step.refs and step.refs["check"] == step.refs.get("target"):
-                step.has_check = False
-                del step.refs["check"]
-        if step.has_next and not shared("next"):
-            crops["next"] = crop_or_keep("next")
-        return step, {names[role]: data for role, data in crops.items()}
+        both_tap = kind in TAP_KINDS and step.kind in TAP_KINDS
+        kept = {"next"} | ({"check"} if separate else set())
+        step.refs = {r: n for r, n in step.refs.items() if both_tap and r in kept}
+        step.kind = kind
+        step.label = ""
+        step.roi = step.point = None
+        step.has_check = both_tap and separate
+        step.has_next = both_tap and step.has_next
+        step.then_steps, step.else_steps, step.repeat_steps = [], [], []
+        if kind not in IMAGE_KINDS:
+            return
+        if target is not None:
+            self._use_button(step, ROLE_TARGET, target, records)
+        elif own is not None:
+            if kind == "tap_point" and ROLE_TARGET not in self.boxes:
+                return  # where the image was cut from is not known
+            rect = self.boxes.get(ROLE_TARGET, (0, 0, 0, 0))
+            self._use_area(step, images, ROLE_TARGET, own, rect)
 
     def _search_area(self, button: Template) -> Rect | None:
         if button.rect is None:
@@ -2707,79 +2917,215 @@ class FlowBuilderPage(QWidget):
             button.rect, self.library.screens.get(button.screen).resolution
         )
 
-    def _point_button(self, existing: VisualStep | None) -> Template | None:
-        """The Button whose centre a coordinate step should tap, if any."""
-        if "target" in self.picks:
-            return self.picks["target"]
-        if existing is None or existing.point is not None:
-            return None
-        ref = existing.refs.get("target")
-        return next(
-            (t for t in self.templates.list() if t.key and t.key == ref), None
+    # ----- unfinished steps -----------------------------------------------------
+
+    def _images(self) -> set[str]:
+        """Names of the images that steps can use, saved or not."""
+        return self._step_images().keys() | self.pending_images.keys()
+
+    def _missing_role(
+        self, step: VisualStep, images: Collection[str], *, own_only: bool = False
+    ) -> str:
+        """The first area that a step still needs."""
+        if step.kind == "tap_point" and step.point is None:
+            return ROLE_TARGET
+        for role, name in step_templates(self.draft.flow_id, step).items():
+            if name in images or (own_only and role in step.refs):
+                continue
+            is_target = step.kind not in TAP_KINDS or (
+                step.kind == "tap_point" and role == "check" and not step.has_check
+            )
+            return ROLE_TARGET if is_target else role
+        return ""
+
+    def _needs_target(self, step: VisualStep) -> bool:
+        return (
+            step.kind in IMAGE_KINDS
+            and self._missing_role(step, self._images()) == ROLE_TARGET
         )
 
-    def _has_screen_steps(self) -> bool:
+    def _step_problem(
+        self, step: VisualStep, images: Collection[str], *, own_only: bool = False
+    ) -> str:
+        """What a step still needs before it can run.
+
+        With `own_only`, images that belong to a deleted Button are not reported.
+        """
+        if step.kind == "run_flow" and not step.workflow:
+            return "Choose a flow to run."
+        if step.kind == "repeat" and not step.repeat_steps:
+            return "Add at least one step to repeat."
+        return {
+            "": "",
+            ROLE_TARGET: "Choose a Target: click a Button on the image or draw one.",
+            "check": "Draw the screen check, or click a Button for it.",
+            "next": "Draw the next screen, or click a Button for it.",
+        }[self._missing_role(step, images, own_only=own_only)]
+
+    def _show_unfinished_step(self) -> bool:
+        """Select the first step that cannot be saved yet, and say what it needs."""
+        images = self._images()
+        for index, item in enumerate(self.draft.items):
+            if not isinstance(item, VisualStep):
+                continue
+            if problem := self._step_problem(item, images, own_only=True):
+                self.step_list.setCurrentRow(index)
+                self._warn(f"Step {item.number:02d} is not finished. {problem}")
+                return True
+        return False
+
+    def _has_screen_steps(self, *, but: int = 0) -> bool:
+        """Whether finished steps, other than number `but`, depend on the screen."""
+        images = self._images()
         return any(
             isinstance(item, LockedStep)
-            or item.kind not in ("wait", "run_flow", *UNCHECKED_KINDS)
+            or (
+                item.number != but
+                and item.kind not in ("wait", "run_flow", *UNCHECKED_KINDS)
+                and not self._step_problem(item, images)
+            )
             for item in self.draft.items
         )
 
-    def _drawn_resolution(self) -> tuple[int, int] | None:
-        """The flow's resolution once the drawn boxes are added to it."""
+    def _resolution_with(
+        self,
+        step: VisualStep,
+        images: Collection[str] = (),
+        image_size: tuple[int, int] | None = None,
+    ) -> tuple[int, int] | None:
+        """The flow's resolution once a step has these Buttons and new images."""
         current = self.draft.resolution
-        kind = self.action.currentData()
-        buttons = list(self.picks.values()) if kind in IMAGE_KINDS else []
-        if kind == "repeat":
-            refs = template_refs(self.repeat_steps)
-            buttons = [t for t in self.templates.list() if t.key in refs]
-        sizes = {self.library.screens.get(b.screen).resolution for b in buttons}
-        if kind in IMAGE_KINDS and self.image is not None and self.boxes:
-            sizes.add((self.image.shape[1], self.image.shape[0]))
+        names = step_templates(self.draft.flow_id, step)
+        used = set(names.values()) | template_refs(step.nested)
+        records = self._step_images()
+        sizes = {
+            self.library.screens.get(records[name].screen).resolution
+            for name in used & records.keys()
+            if records[name].key
+        }
+        if image_size is not None:
+            sizes.add(image_size)
         if not sizes:
             return current
         if len(sizes) > 1:
             raise ValueError("All areas of a step must have the same resolution.")
         (size,) = sizes
-        if current not in (None, size) and self._has_screen_steps():
+        # Images that the step already had were made for the current resolution.
+        own = {n for r, n in names.items() if r not in step.refs} - set(images)
+        if current not in (None, size) and (
+            own & self._images() or self._has_screen_steps(but=step.number)
+        ):
             raise ValueError(
                 f"This flow uses {current[0]} × {current[1]}, but the screenshot is "
                 f"{size[0]} × {size[1]}. Create a new flow for the other resolution."
             )
         return size
 
-    def _drop_loaded_roles(self) -> None:
-        """Do not require the selected step's extra areas for a new step."""
-        for role, setting in (("check", self.check_other), ("next", self.has_next)):
-            if role in self._loaded_roles - self.boxes.keys() - self.picks.keys():
-                setting.setChecked(False)
-        self._loaded_roles = set()
+    # ----- undo -----------------------------------------------------------------
 
-    def add_step(self) -> None:
-        self._drop_loaded_name()
-        if self.action.currentData() == "wait":
-            self.add_wait(self.wait_seconds.value())
-            return
-        self._drop_loaded_roles()
-        try:
-            number = next_number(self.draft) if self.draft else 0
-            step, images = self._build_step(number)
-            resolution = self._drawn_resolution()
-        except ValueError as exc:
-            notify(self, str(exc), "warning", status=self.status)
-            return
-        self.draft.items.append(step)
-        self.draft.resolution = resolution
-        self.pending_images.update(images)
-        self.dirty = True
-        self._clear_boxes()
-        self._render_steps(len(self.draft.items) - 1)
-        notify(
-            self,
-            f"Step {number:02d} added. Save to keep it.",
-            "success",
-            status=self.status,
+    def _snapshot(self) -> Snapshot:
+        return Snapshot(
+            list(self.draft.items),
+            self.draft.resolution,
+            self.draft.timeout,
+            dict(self.pending_images),
+            self._selected(),
         )
+
+    def _remember(self, key: str = "") -> None:
+        """Keep the state before a change; changes with the same key are one."""
+        if key and key == self._undo_key:
+            return
+        self._undo_key = key
+        self.undo_stack.append(self._snapshot())
+        del self.undo_stack[:-MAX_UNDO]
+        self.redo_stack.clear()
+        self._show_undo()
+
+    def _clear_undo(self) -> None:
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self._undo_key = ""
+        self._show_undo()
+
+    def _show_undo(self) -> None:
+        self.undo_button.setEnabled(bool(self.undo_stack) and self.run_worker is None)
+
+    def undo(self) -> None:
+        self._restore(self.undo_stack, self.redo_stack)
+
+    def redo(self) -> None:
+        self._restore(self.redo_stack, self.undo_stack)
+
+    def _restore(self, source: list[Snapshot], other: list[Snapshot]) -> None:
+        if not source or self.draft is None or self.run_worker is not None:
+            return
+        other.append(self._snapshot())
+        state = source.pop()
+        self.draft.items = list(state.items)
+        self.draft.resolution = state.resolution
+        self.draft.timeout = state.timeout
+        self.pending_images = dict(state.images)
+        self.flow_timeout.setValue(state.timeout)
+        self.dirty = True
+        self._undo_key = ""
+        self._render_steps(min(state.row, len(state.items) - 1))
+        self._show_undo()
+
+    def _keep_images_for_undo(self) -> None:
+        """Saving replaces and deletes images, so keep the ones Undo can need."""
+        if not self.undo_stack and not self.redo_stack:
+            return
+        saved = {
+            record.ref: record.path.read_bytes()
+            for record in self._step_images().values()
+            if is_builder_template(self.draft.flow_id, record.ref)
+            and record.path.is_file()
+        }
+        for state in (*self.undo_stack, *self.redo_stack):
+            for name, data in saved.items():
+                state.images.setdefault(name, data)
+
+    # ----- adding steps ---------------------------------------------------------
+
+    def _new_number(self, extra: int = 0) -> int:
+        """A number whose image names are not in use, not even by a deleted step."""
+        return next_number(self.draft, extra, self._images())
+
+    def add_step(self, kind: str, at: int | None = None) -> None:
+        """Add a step at a position, or after the selected step."""
+        if not self._flow_is_open():
+            return
+        try:
+            step = VisualStep(number=self._new_number(), kind=kind, count=2)
+        except ValueError as exc:
+            self._warn(str(exc))
+            return
+        resolution, refused = self.draft.resolution, ""
+        if self.unused_button is not None and kind in IMAGE_KINDS:
+            empty = deepcopy(step)
+            try:
+                self._use_button(
+                    step, ROLE_TARGET, self.unused_button, self._step_images()
+                )
+                resolution = self._resolution_with(step)
+            except (ValueError, OSError) as exc:
+                step, refused = empty, str(exc)
+        selected = self._selected()
+        if at is None:
+            at = selected + 1 if selected >= 0 else len(self.draft.items)
+        self._remember()
+        self.draft.items.insert(at, step)
+        self.draft.resolution = resolution
+        self.dirty = True
+        self._render_steps(at)
+        if refused:
+            self._warn(refused)
+        else:
+            self.status.setText(
+                self._step_problem(step, self._images())
+                or f"Step {step.number:02d} added. Save to keep it."
+            )
 
     # ----- steps of other flows ---------------------------------------------------
 
@@ -2877,6 +3223,9 @@ class FlowBuilderPage(QWidget):
         if not isinstance(item, VisualStep):
             self._warn("Steps not made here cannot be duplicated.")
             return
+        if problem := self._step_problem(item, self._images()):
+            self._warn(f"Finish this step before you duplicate it. {problem}")
+            return
         if self._insert_copies([(self.draft.flow_id, item)], None):
             self._done(f"Step {item.number:02d} duplicated. Save to keep the copy.")
 
@@ -2901,7 +3250,7 @@ class FlowBuilderPage(QWidget):
                     source,
                     flow_id,
                     self.draft.flow_id,
-                    next_number(self.draft, len(copies)),
+                    self._new_number(len(copies)),
                     private,
                 )
                 copies.append(step)
@@ -2917,6 +3266,7 @@ class FlowBuilderPage(QWidget):
         except (OSError, ValueError) as exc:
             self._error(f"Not added: {exc}")
             return False
+        self._remember()
         if resolution is not None and not self._has_screen_steps():
             self.draft.resolution = resolution
             if self.image is None:
@@ -2929,116 +3279,11 @@ class FlowBuilderPage(QWidget):
         self._render_steps(at + len(copies) - 1)
         return True
 
-    def update_step(self) -> None:
-        index = self._selected()
-        if self.draft is None or not 0 <= index < len(self.draft.items):
-            notify(self, "Select a step to update.", "warning", status=self.status)
-            return
-        current = self.draft.items[index]
-        if not isinstance(current, VisualStep):
-            notify(
-                self,
-                "Steps not made here cannot be updated.",
-                "warning",
-                status=self.status,
-            )
-            return
-        try:
-            step, images = self._build_step(current.number, existing=current)
-            resolution = self._drawn_resolution()
-        except ValueError as exc:
-            notify(self, str(exc), "warning", status=self.status)
-            return
-        for role in ("target", "check", "next"):
-            name = template_name(self.draft.flow_id, current.number, role)
-            self.pending_images.pop(name, None)
-        self.pending_images.update(images)
-        self.draft.items[index] = step
-        self.draft.resolution = resolution
-        self.dirty = True
-        self._clear_boxes()
-        self._render_steps(index)
-        self._refresh_step_previews(step)
-        notify(
-            self,
-            f"Step {current.number:02d} updated. Save to keep it.",
-            "success",
-            status=self.status,
-        )
-
-    def _step_selected(self, index: int) -> None:
+    def _step_selected(self, _index: int) -> None:
+        self._undo_key = ""
         self.set_draw_role(NEW_BUTTON)
         self._clear_boxes()
-        if self.draft is None or not 0 <= index < len(self.draft.items):
-            self._refresh_step_previews(None)
-            return
-        item = self.draft.items[index]
-        if not isinstance(item, VisualStep):
-            self._load_name("")
-            self._refresh_step_previews(None)
-            return
-        self.set_action(item.kind)
-        self._load_name(item.label)
-        self.check_other.setChecked(item.has_check)
-        self.has_next.setChecked(item.has_next)
-        self._loaded_roles = {
-            role
-            for role, used in (("check", item.has_check), ("next", item.has_next))
-            if used
-        }
-        if item.kind in UNCHECKED_KINDS:
-            self.key_choice.setCurrentIndex(self.key_choice.findData(item.key))
-            self._refresh_step_previews(None)
-            return
-        if item.kind == "wait":
-            self.wait_seconds.setValue(item.seconds)
-            self._refresh_step_previews(None)
-            return
-        if item.kind == "run_flow":
-            self._refresh_flow_choice(item.workflow)
-            self._refresh_step_previews(None)
-            return
-        if item.kind == "repeat":
-            self.repeat_count.setValue(item.count)
-            self.repeat_steps = list(item.repeat_steps)
-            self._update_branch_labels()
-            self._refresh_step_previews(None)
-            return
-        if item.kind == "wait_image":
-            self.step_timeout.setValue(item.timeout)
-            self.threshold.setValue(item.threshold)
-            self._refresh_step_previews(item)
-            return
-        if item.kind == "condition":
-            self.cond_then = list(item.then_steps)
-            self.cond_else = list(item.else_steps)
-            self._update_branch_labels()
-            self.threshold.setValue(item.threshold)
-            self._refresh_step_previews(item)
-            return
-        self.step_timeout.setValue(item.timeout)
-        self.threshold.setValue(item.threshold)
-        self._refresh_step_previews(item)
-
-    def add_wait(self, seconds: float) -> None:
-        if self.draft is None:
-            notify(self, "Create or open a flow first.", "warning", status=self.status)
-            return
-        try:
-            number = next_number(self.draft)
-        except ValueError as exc:
-            notify(self, str(exc), "warning", status=self.status)
-            return
-        self.draft.items.append(
-            VisualStep(
-                number=number,
-                kind="wait",
-                seconds=seconds,
-                label=self.step_name.text().strip(),
-            )
-        )
-        self.dirty = True
-        self._render_steps(len(self.draft.items) - 1)
+        self._show_step()
 
     def move_step(self, index: int, delta: int) -> None:
         if self.draft is None:
@@ -3046,6 +3291,7 @@ class FlowBuilderPage(QWidget):
         target = index + delta
         items = self.draft.items
         if 0 <= index < len(items) and 0 <= target < len(items):
+            self._remember()
             items[index], items[target] = items[target], items[index]
             self.dirty = True
             self._render_steps(target)
@@ -3069,12 +3315,15 @@ class FlowBuilderPage(QWidget):
         if len(reordered) == len(self.draft.items) and all(
             item is not None for item in reordered
         ):
+            self._remember()
             self.draft.items = reordered
             self.dirty = True
+            self._update_step_actions()
 
     def delete_step(self, index: int) -> None:
         if self.draft is None or not 0 <= index < len(self.draft.items):
             return
+        self._remember()
         item = self.draft.items.pop(index)
         if isinstance(item, VisualStep):
             for name in step_templates(self.draft.flow_id, item).values():
@@ -3107,7 +3356,7 @@ class FlowBuilderPage(QWidget):
         item: VisualStep, labels: dict[str, str], flows: dict[str, str]
     ) -> str:
         if item.kind == "run_flow":
-            return f"Run {flows.get(item.workflow, item.workflow)}"
+            return f"Run {flows.get(item.workflow, item.workflow) or 'a flow'}"
         if item.kind == "repeat":
             return f"Repeat {item.count} times"
         if item.kind == "tap_center":
@@ -3120,6 +3369,8 @@ class FlowBuilderPage(QWidget):
             return f"Wait for {labels.get(item.refs.get('check'), 'image')}"
         if item.kind == "condition":
             return f"If {labels.get(item.refs.get('check'), 'image')}"
+        if item.kind == "tap_point" and item.point is None:
+            return ACTIONS[item.kind]
         if item.kind == "tap_image":
             detail = f"Tap {labels.get(item.refs.get('target'), 'image')}"
         else:
@@ -3149,7 +3400,21 @@ class FlowBuilderPage(QWidget):
             detail = f"{item.label} ({detail})"
         return f"{item.number:02d} · {detail}"
 
+    @contextmanager
+    def _reading_once(self) -> Iterator[None]:
+        """Read the saved images once for a change that needs them several times."""
+        if self._read_images is not None:
+            yield
+            return
+        self._read_images = self._step_images()
+        try:
+            yield
+        finally:
+            self._read_images = None
+
     def _step_images(self) -> dict[str, Template]:
+        if self._read_images is not None:
+            return self._read_images
         try:
             return {t.ref: t for t in self.templates.list()}
         except OSError:
@@ -3179,22 +3444,54 @@ class FlowBuilderPage(QWidget):
         ]
 
     def _render_steps(self, select: int = -1) -> None:
-        self._fill_steps(select)
-        self._show_pane_content()
+        """List the steps again and select one of them."""
+        with self._reading_once():
+            self._fill_steps(select)
+            self._step_selected(select)
+
+    def _refresh_step_rows(self) -> None:
+        """List the steps again and keep the selection and the drawn areas."""
+        self._fill_steps(self._selected())
+        self._show_step()
 
     def _fill_steps(self, select: int) -> None:
+        self.step_list.blockSignals(True)
         self.step_list.clear()
-        if self.draft is None:
+        items = self.draft.items if self.draft is not None else []
+        for item in items:
+            row = QListWidgetItem()
+            row.setData(Qt.ItemDataRole.UserRole, item)
+            self.step_list.addItem(row)
+        self._update_rows(range(len(items)))
+        self.step_list.setCurrentRow(select)
+        self.step_list.blockSignals(False)
+        self._show_pane_content()
+
+    def _update_row(self, index: int) -> None:
+        self._update_rows([index])
+
+    def _update_rows(self, indexes: Collection[int]) -> None:
+        if not indexes:
             return
         records = self._step_images()
-        labels, flows = self.step_names()
-        for item in self.draft.items:
+        images = records.keys() | self.pending_images.keys()
+        labels = {ref: record.label for ref, record in records.items()}
+        items = [self.draft.items[index] for index in indexes]
+        needs_flows = any(
+            isinstance(item, LockedStep) or item.kind == "run_flow" or item.nested
+            for item in items
+        )
+        flows = self.step_names()[1] if needs_flows else {}
+        for index in indexes:
+            item, row = self.draft.items[index], self.step_list.item(index)
+            title = self._step_title(item, labels, flows)
             if isinstance(item, LockedStep):
-                title = self._step_title(item, labels, flows)
-                row = QListWidgetItem(f"{title} (kept as is)")
+                row.setText(f"{title} (kept as is)")
                 row.setForeground(QColor("#8193a2"))
             else:
-                lines = [self._step_title(item, labels, flows)]
+                lines = [title]
+                if problem := self._step_problem(item, images):
+                    lines.append(f"⚠ {problem.partition(':')[0].rstrip('.')}")
                 if item.kind == "condition":
                     lines += [
                         "   Then",
@@ -3202,9 +3499,9 @@ class FlowBuilderPage(QWidget):
                         "   Else",
                         *self._nested_lines(item.else_steps, labels, flows),
                     ]
-                elif item.kind == "repeat":
+                elif item.kind == "repeat" and item.repeat_steps:
                     lines += self._nested_lines(item.repeat_steps, labels, flows)
-                row = QListWidgetItem("\n".join(lines))
+                row.setText("\n".join(lines))
                 row.setIcon(
                     self._thumbnail(
                         self.draft.flow_id, item, records, self.pending_images
@@ -3212,11 +3509,6 @@ class FlowBuilderPage(QWidget):
                 )
             row.setData(Qt.ItemDataRole.UserRole, item)
             row.setToolTip(row.text())
-            self.step_list.addItem(row)
-        if select >= 0:
-            self.step_list.setCurrentRow(select)
-        else:
-            self._refresh_step_previews(None)
 
     # ----- running (live) -------------------------------------------------------
 
@@ -3409,6 +3701,9 @@ class FlowBuilderPage(QWidget):
                 status=self.status,
             )
             return
+        if problem := self._step_problem(item, self._images()):
+            self._warn(f"Cannot test: {problem}")
+            return
         serial = self._can_start(self.status)
         if serial is None:
             return
@@ -3509,6 +3804,7 @@ class FlowBuilderPage(QWidget):
         self.run_label = label
         for widget in self.edit_controls:
             widget.setEnabled(False)
+        self._show_undo()
         self.stop_button.setEnabled(True)
         self.stop_button.show()
         self.run_button.hide()
@@ -3596,6 +3892,8 @@ class FlowBuilderPage(QWidget):
             worker.deleteLater()
         for widget in self.edit_controls:
             widget.setEnabled(True)
+        self._show_undo()
+        self._show_step()
         self.stop_button.setEnabled(False)
         self.stop_button.hide()
         self.run_button.show()

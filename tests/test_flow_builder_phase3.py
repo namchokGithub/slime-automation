@@ -70,13 +70,12 @@ def test_unsupported_wait_for_stays_locked(change):
 def test_add_wait_for_image_from_button_and_from_box(page):  # noqa: F811
     save_screen(page, "HOME")
     page.new_flow("daily", "Daily")
-    page.set_action("wait_image")
+    page.add_step("wait_image")
     page.step_timeout.setValue(45)
     page._clicked(660, 400)
-    page.add_step()
+    page.add_step("wait_image")
     page.threshold.setValue(0.9)
     page.set_box("target", TITLE)
-    page.add_step()
     assert page.save(), page.status.text()
     button, own = steps(page)
     go = next(b for b in page.screen_buttons if b.name == "Go")
@@ -99,14 +98,12 @@ def test_add_wait_for_image_from_button_and_from_box(page):  # noqa: F811
 def test_find_and_tap_can_become_wait_for_image(page, source):  # noqa: F811
     save_screen(page, "HOME")
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     if source == "button":
         page._clicked(660, 400)  # also picks the marker as the screen check
     else:
         page.set_box("target", GO)
-    page.add_step()
-    page.step_list.setCurrentRow(0)
     page.set_action("wait_image")
-    page.update_step()
     assert page.save(), page.status.text()
     (step,) = steps(page)
     go = next(b for b in page.screen_buttons if b.name == "Go")
@@ -118,12 +115,18 @@ def test_find_and_tap_can_become_wait_for_image(page, source):  # noqa: F811
 
 
 def test_advanced_settings_are_hidden_but_changes_are_named(page):  # noqa: F811
+    save_screen(page, "HOME", marker=False)
+    page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
+    page._clicked(660, 400)
     assert page.advanced_box.isHidden()
     assert page.advanced_summary.isHidden()
     page.threshold.setValue(0.9)
-    page.has_next.setChecked(True)
+    page.set_draw_role("next")
+    page._clicked(60, 50)
     text = page.advanced_summary.text()
     assert "threshold 0.90" in text and "next screen" in text
+    assert page.advanced_box.isHidden()
     page.advanced_button.click()
     assert not page.advanced_box.isHidden()
 
@@ -131,11 +134,12 @@ def test_advanced_settings_are_hidden_but_changes_are_named(page):  # noqa: F811
 def test_choosing_an_area_turns_on_its_setting(page):  # noqa: F811
     save_screen(page, "HOME", marker=False)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(660, 400)
     for role in ("check", "next"):
         page.set_draw_role(role)
         page._clicked(60, 50)
-    page.add_step()
+    assert page.check_other.isChecked() and page.has_next.isChecked()
     assert page.save()
     title = next(b for b in page.screen_buttons if b.name == "Title")
     tap = steps(page)[1]
@@ -206,26 +210,27 @@ def test_screen_with_another_resolution_is_not_recognized(page):  # noqa: F811
 def test_next_step_does_not_inherit_hidden_area_settings(page):  # noqa: F811
     save_screen(page, "HOME", marker=False)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(660, 400)
     for role in ("check", "next"):
         page.set_draw_role(role)
         page._clicked(60, 50)
-    page.add_step()
-    page.set_draw_role("new")
+    page.add_step("tap_image")
     page._clicked(60, 50)
-    page.add_step()
-    assert len(page.draft.items) == 2, page.status.text()
-    assert not page.draft.items[1].has_check and not page.draft.items[1].has_next
-    page.step_list.setCurrentRow(0)
-    page.update_step()
-    assert page.draft.items[0].has_check and page.draft.items[0].has_next
+    first, second = page.draft.items
+    assert not second.has_check and not second.has_next
+    assert first.has_check and first.has_next
 
 
-def test_missing_area_opens_advanced_settings(page):  # noqa: F811
+def test_an_area_that_is_turned_on_is_drawn_next(page):  # noqa: F811
     save_screen(page, "HOME", marker=False)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(660, 400)
     page.has_next.click()
-    page.add_step()
-    assert page.draft.items == []
-    assert not page.advanced_box.isHidden()
+    assert page.draw_role == "next" and not page.advanced_box.isHidden()
+    assert "next screen" in page.problem_label.text()
+    assert not page.save()
+    page.has_next.click()
+    assert page.draw_role == "new" and page.problem_label.isHidden()
+    assert page.save(), page.status.text()

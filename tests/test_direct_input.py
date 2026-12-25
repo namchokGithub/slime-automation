@@ -6,6 +6,7 @@ import subprocess
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from builder_steps import add_wait, type_name
 from pydantic import ValidationError
 from test_flow_builder_run import add_steps, finish, setup  # noqa: F401
 from test_flow_builder_screens import make_page, page  # noqa: F401
@@ -81,13 +82,11 @@ def test_build_save_reopen_and_run(setup):  # noqa: F811
     app, page, adapter, _ = setup  # noqa: F811
     keys = []
     adapter.press_key = lambda serial, key: keys.append((serial, key))
-    page.set_action("tap_center")
+    page.add_step("tap_center")
     assert not page.no_check_hint.isHidden()
     assert page.target_select.isHidden()
-    page.add_step()
-    page.set_action("press_key")
+    page.add_step("press_key")
     page.key_choice.setCurrentIndex(page.key_choice.findData("SPACE"))
-    page.add_step()
     assert page.save(), page.status.text()
     page.open_flow(page.entry_path)
     assert [i.kind for i in page.draft.items] == ["tap_center", "press_key"]
@@ -98,6 +97,7 @@ def test_build_save_reopen_and_run(setup):  # noqa: F811
     assert page.key_choice.currentData() == "SPACE"
     page.set_action("wait")
     assert page.no_check_hint.isHidden()
+    page.undo()
     page.run_flow()
     finish(app, page)
     assert adapter.taps == [("test-serial", 640, 360)]
@@ -106,8 +106,7 @@ def test_build_save_reopen_and_run(setup):  # noqa: F811
 
 def test_direct_input_does_not_fix_the_flow_resolution(page):  # noqa: F811
     page.new_flow("daily", "Daily")
-    page.set_action("tap_center")
-    page.add_step()
+    page.add_step("tap_center")
     assert page.draft.resolution is None
     assert not page._has_screen_steps()
 
@@ -127,10 +126,10 @@ def test_duplicate_puts_a_complete_copy_after_the_step(page):  # noqa: F811
     page.set_target_resolution((1280, 720))
     page.load_image_bytes(png(1280, 720))
     page.new_flow("daily", "Daily")
-    page.step_name.setText("Press OK")
-    page.step_timeout.setValue(7)
     add_steps(page, 1)
-    page.add_wait(1)
+    type_name(page, "Press OK")
+    page.step_timeout.setValue(7)
+    add_wait(page, 1)
     page.step_list.setCurrentRow(0)
     page.duplicate_action.trigger()  # the step and its image are not saved yet
     first, copy, last = page.draft.items
@@ -156,9 +155,8 @@ def test_duplicate_needs_a_step(page):  # noqa: F811
 
 def named_step(page):  # noqa: F811
     page.new_flow("daily", "Daily")
-    page.set_action("wait")
-    page.step_name.setText("Let it load")
-    page.add_step()
+    page.add_step("wait")
+    type_name(page, "Let it load")
 
 
 def test_changing_the_action_clears_the_name_of_the_selected_step(page):  # noqa: F811
@@ -168,19 +166,11 @@ def test_changing_the_action_clears_the_name_of_the_selected_step(page):  # noqa
     assert page.step_name.text() == ""
 
 
-def test_changing_the_action_keeps_a_name_typed_for_the_new_step(page):  # noqa: F811
-    named_step(page)
-    page.step_name.setText("Skip the intro")
-    page.set_action("tap_center")
-    assert page.step_name.text() == "Skip the intro"
-
-
 def test_the_next_step_does_not_inherit_the_name(page):  # noqa: F811
     named_step(page)
-    page.add_step()
+    page.add_step("tap_image")
     assert [i.label for i in page.draft.items] == ["Let it load", ""]
     page.step_list.setCurrentRow(0)
     page.wait_seconds.setValue(5)
-    page.update_step()  # updating the step itself keeps its name
     assert page.draft.items[0].label == "Let it load"
     assert page.draft.items[0].seconds == 5

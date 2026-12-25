@@ -5,6 +5,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from builder_steps import add_wait
 from test_flow_builder_run import add_steps, finish, setup  # noqa: F401
 from test_workflow_runner import FakeDevice, make_workflow
 
@@ -61,7 +62,7 @@ def test_runner_reports_the_main_step_round_and_branch():
 def test_step_owners_groups_the_two_engine_steps_of_a_tap(setup):  # noqa: F811
     _, builder, _, _ = setup
     add_steps(builder, 1)
-    builder.add_wait(0.01)
+    add_wait(builder, 0.01)
     assert builder.save()
     flow = builder.workflows.read(builder.entry_path)
     assert len(flow.steps) == 3
@@ -72,7 +73,7 @@ def test_step_owners_groups_the_two_engine_steps_of_a_tap(setup):  # noqa: F811
 def run(setup):  # noqa: F811
     app, builder, adapter, _ = setup
     add_steps(builder, 2)
-    builder.add_wait(0.01)
+    add_wait(builder, 0.01)
     assert builder.save()
     page = RunPage(builder)
     page.resize(900, 600)
@@ -157,7 +158,7 @@ def test_choosing_another_flow_clears_the_last_result(run):
     page.start()
     finish(app, builder)
     builder.new_flow("weekly", "Weekly")
-    builder.add_wait(0.01)
+    add_wait(builder, 0.01)
     builder.save()
     page.refresh()
     assert states(page) == ["success"] * 3
@@ -170,7 +171,7 @@ def test_choosing_another_flow_clears_the_last_result(run):
 def test_a_run_started_in_build_flow_selects_that_flow(run):
     app, builder, _, page = run
     builder.new_flow("weekly", "Weekly")
-    builder.add_wait(0.01)
+    add_wait(builder, 0.01)
     builder.run_flow()
     finish(app, builder)
     assert page.flows.currentItem().text() == "Weekly"
@@ -216,7 +217,7 @@ def test_repeat_and_condition_say_where_they_are(setup):  # noqa: F811
 def test_the_failed_step_stays_in_view_in_a_small_window(setup):  # noqa: F811
     app, builder, _, _ = setup
     for _ in range(8):
-        builder.add_wait(0.01)
+        add_wait(builder, 0.01)
     add_steps(builder, 1)
     assert builder.save()
     page = RunPage(builder)

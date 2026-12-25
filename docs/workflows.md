@@ -55,9 +55,9 @@ A **Run Flow** step runs another saved flow, so one flow can combine several. Th
 
 ### Copying steps
 
-**Duplicate** in the right-click menu of a step (Ctrl+D) copies it below itself, with its own images and settings. It also works before the flow is saved.
+**Duplicate** in the right-click menu of a step (Ctrl+D) copies it below itself, with its own images and settings. It also works before the flow is saved, but the step must be complete.
 
-**Add from flow…** above the step list copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
+**+ Step > From another flow…** copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
 
 - A Button stays shared: moving it later updates every flow that uses it. Its step searches only the area around the Button's position, so a **Next** or **OK** button in another place needs a Button of its own.
 - An image that was drawn for one step is copied, also when it is used inside a condition or repeat. The copy belongs to the open flow.
@@ -84,9 +84,10 @@ A Screen is a saved device screenshot. A Button is a named area on a Screen. Any
 
 1. Select a saved Screen, or use **Capture** or **Open…**. The app compares a new image with the saved Screens of the same resolution and selects the one it recognizes. A Screen is recognized by its marker, or by all of its Buttons if it has no marker. If the choice is wrong, select **New Screen from this image**.
 2. With **Draw target**, drag over a button and name it. The first Button also saves the Screen.
-3. Click a Button, or choose it in **Target**, then add the step. **Target** lists the Buttons on the current Screen. For a selected step it first shows the target that the step uses now. To use a Button for the screen check or the next screen, click **Draw** beside that setting in **Advanced settings**, then click the Button. The Button can be on another Screen.
+3. Add a step with **+ Step**. A step without a target uses the next Button that you draw. To use a saved Button, click it on the image or choose it in **Target**, which lists the Buttons on the current Screen. This changes the target of the selected step at once. If the selected step does not use an image, or no step is selected, the next image step that you add uses the Button. Right-click a Button on the image to open its menu without changing the step.
+4. To use a Button for the screen check or the next screen, click **Draw** beside that setting in **Advanced settings**, then click the Button. The Button can be on another Screen.
 
-**Edit Button > Use as this Screen's marker** sets the area that proves the game is on this Screen. New steps that tap another Button on the Screen then check for the marker.
+**Edit Button > Use as this Screen's marker** sets the area that proves the game is on this Screen. Steps whose target you then choose on that Screen check for the marker first, unless the step already has its own screen check.
 
 A step that uses a Button stores the Button key, such as `btn_0123456789ab`, instead of a generated template name. **Find & Tap**, **Wait for Image**, and **Condition** search only around the Button. The `roi` is the Button area plus half its size on each side, and at least 40 pixels. **Tap Position** taps the middle of the Button.
 
@@ -94,17 +95,21 @@ A step that uses a Button stores the Button key, such as `btn_0123456789ab`, ins
 
 If the game's appearance changes, capture the screen again and use **⋯ > Replace saved image with this one** above the screenshot. Then redraw the Buttons that changed.
 
-The **Draw** buttons in **Advanced settings** can also create an image for one step only: click one, then drag over the area. Each click draws one area.
+The **Draw** buttons in **Advanced settings** can also create an image for one step only: click one, then drag over the area. Each click draws one area, and the selected step uses it at once.
 
 ### Step images and settings
 
-**Action** sets the type of step and shows only the settings that type needs. To change the type of an existing step, select it, choose another action, and use **Update selected step**. Choosing an area while the action is **Wait** changes the action to **Find & Tap**.
+**Action** sets the type of step and shows only the settings that type needs. Changing the action keeps the target when the new action also uses one, and clears the step name and the steps inside it.
 
-**Advanced settings** holds the screen check, the next-screen check, the wait limit, and the match threshold. It is closed at first, and the text below it names every setting that differs from the default. Choosing an area for the screen check or the next screen turns on that setting.
+**+ Step** adds a step after the selected one. **Insert before** and **Insert after** in the right-click menu of a step add one at that place. A change in the settings applies to the selected step at once, and **Save flow** writes the flow to disk. A step that still needs something shows a warning in the list and in its settings. Save, Run flow, and Dry run select the first such step and stop until it is complete.
+
+**Undo** (Ctrl+Z) reverses the last change to the steps or the time limit, up to 100 changes. **⋯ > Redo** (Ctrl+Y) restores it. Undo also works after a save, but not after another flow is opened. It does not reverse changes to Screens and Buttons.
+
+**Advanced settings** holds the screen check, the next-screen check, the wait limit, and the match threshold. It is closed at first, and the text below it names every setting that differs from the default. Choosing an area for the screen check or the next screen turns on that setting. Turning on a setting that has no image yet starts **Draw** for it.
 
 An optional next-screen image becomes `expected_next`. An optional step name is stored as `name` on the tap, wait, or condition step. Images for one step only are named `<flow_id>__sNN_<target|check|next>` with category equal to the flow ID; Save deletes only templates in that category that the flow no longer uses, and refuses names already used by templates outside the flow. Steps not made in Flow Builder are kept unchanged and shown as locked rows. A flow can have at most 99 builder steps. The runner checks screens at a fixed 0.80, so the Flow Builder threshold range is 0.80–1.00. Flow IDs are limited to 64 characters so template names fit the 80-character identifier limit.
 
-Drag steps in the list, or use Alt+Up and Alt+Down, to reorder them. Right-click a step to duplicate, move, or delete it. **Update selected step** replaces only the images you redraw and keeps the others. Zoom the screenshot with the zoom buttons or Ctrl and the mouse wheel. To move a zoomed screenshot, choose **Select** and drag it, or drag with the middle mouse button at any time. A click picks a Button with either tool.
+Drag steps in the list, or use Alt+Up and Alt+Down, to reorder them. Right-click a step to insert another one, or to duplicate, move, or delete it. Drawing an area replaces only that image and keeps the others. Zoom the screenshot with the zoom buttons or Ctrl and the mouse wheel. To move a zoomed screenshot, choose **Select** and drag it, or drag with the middle mouse button at any time. A click uses a Button with either tool.
 
 Loaded images are normalized in memory to the device resolution (remembered as `target_resolution` in `preferences.json`). It comes from captures, saved Screens, and the open flow. When it is not known, Build Flow reads it from the selected device, or asks for it and suggests the size of the image. Click the size under the screenshot to change it. Captures from the device are already native. The first box you add to a flow records that resolution in the flow, and the flow then rejects boxes from screenshots of another size. Opening a flow restores its resolution as the target size. A flow saved before this check existed shows a warning when opened. Redraw one of its steps and save to record the resolution. JPG input is accepted but may match less reliably.
 

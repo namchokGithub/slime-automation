@@ -21,9 +21,8 @@ def library(page, tmp_path, monkeypatch):  # noqa: F811
     home(page)
     page.templates.create(png(20, 20), "old_icon", "", 0.8)
     page.new_flow("daily", "Daily routine")
+    page.add_step("tap_point")
     page._clicked(120, 115)
-    page.set_action("tap_point")
-    page.add_step()
     assert page.save()
     page.workflows.create(
         {

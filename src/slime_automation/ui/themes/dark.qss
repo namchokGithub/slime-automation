@@ -174,3 +174,4 @@ QFrame#runStep[state="running"] QLabel#runStepTitle, QFrame#runStep[state="error
 
 QListWidget#stepPicker::item { padding: 6px 8px; }
 QListWidget#stepPicker::item:disabled { color: #76829A; }
+QFrame#builderPane QLabel#stepProblem { color: #F5C542; font-weight: 600; }

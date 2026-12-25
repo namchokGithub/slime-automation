@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import cv2
 import numpy as np
 import pytest
+from builder_steps import add_wait, type_name
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -69,8 +70,8 @@ def steps(page):
 def test_second_flow_needs_no_capture_and_no_drawing(page, tmp_path):
     home(page)
     page.new_flow("first", "First")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     assert page.save()
     first = steps(page)
 
@@ -79,8 +80,8 @@ def test_second_flow_needs_no_capture_and_no_drawing(page, tmp_path):
     later.new_flow("second", "Second")
     (screen,) = later.library.screens.list()
     later.select_screen(screen.id)
+    later.add_step("tap_image")
     later._clicked(120, 115)
-    later.add_step()
     assert later.save()
     assert steps(later) == first
     assert first[1].roi == [60, 60, 120, 110]
@@ -103,11 +104,10 @@ def test_marker_becomes_the_screen_check(page):
     page._use_as_marker()
     page._clear_boxes()
     page.new_flow("daily", "Daily")
-    page._clicked(120, 115)
-    page.add_step()
-    page._clicked(120, 115)
-    page.set_action("tap_point")
-    page.add_step()
+    for kind in ("tap_image", "tap_point"):
+        page.add_step(kind)
+        page._clicked(120, 115)
+        assert page.check_other.isChecked()
     assert page.save()
     daily, shop = page.library.buttons(page.screen.id)
     saved = steps(page)
@@ -115,6 +115,11 @@ def test_marker_becomes_the_screen_check(page):
     assert (saved[3].x, saved[3].y, saved[3].expected_state) == (120, 115, shop.key)
     page.open_flow(page.entry_path)
     assert [i.kind for i in page.draft.items] == ["tap_image", "tap_point"]
+    page.step_list.setCurrentRow(1)
+    assert page.check_other.isChecked()
+    page.check_other.click()  # the step then looks for its own target
+    assert page.save()
+    assert steps(page)[3].expected_state == daily.key
 
 
 def test_next_screen_can_come_from_another_screen(page):
@@ -127,12 +132,11 @@ def test_next_screen_can_come_from_another_screen(page):
     page._clear_boxes()
     page.new_flow("daily", "Daily")
     page.select_screen(first.id)
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.select_screen(title.screen)
     page.has_next.setChecked(True)
-    page.set_draw_role("next")
+    page.select_screen(title.screen)  # the next click is still for the next screen
     page._clicked(30, 20)
-    page.add_step()
     assert page.save()
     assert steps(page)[1].expected_next == title.key
     assert steps(page)[1].template != title.key
@@ -141,9 +145,8 @@ def test_next_screen_can_come_from_another_screen(page):
 def test_condition_uses_a_button(page):
     home(page)
     page.new_flow("daily", "Daily")
-    page.set_action("condition")
+    page.add_step("condition")
     page._clicked(120, 115)
-    page.add_step()
     assert page.save()
     assert steps(page)[0].template == page.library.buttons(page.screen.id)[0].key
 
@@ -151,15 +154,13 @@ def test_condition_uses_a_button(page):
 def test_settings_update_keeps_the_button(page):
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     page.step_list.setCurrentRow(0)
     page.step_timeout.setValue(12)
-    page.update_step()
     before = page.draft.items[0]
     assert before.timeout == 12 and before.roi and before.refs
     page.set_action("tap_point")
-    page.update_step()
     assert page.draft.items[0].point == (120, 115)
 
 
@@ -167,13 +168,13 @@ def test_button_from_another_resolution_is_rejected(page):
     home(page)
     page.load_capture(png(1920, 1080))
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page.set_box("target", (10, 10, 50, 50))
-    page.add_step()
     (screen,) = page.library.screens.list()
     page.select_screen(screen.id)
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
-    assert len(page.draft.items) == 1
+    assert page._needs_target(page.draft.items[1])
     assert "1920 × 1080" in page.status.text()
 
 
@@ -181,11 +182,10 @@ def test_moving_a_button_updates_the_open_flow_and_saved_flows(page):
     home(page)
     for name in ("first", "second"):
         page.new_flow(name, name)
-        page.set_action("tap_point")
+        page.add_step("tap_point")
         page._clicked(120, 115)
-        page.add_step()
         assert page.save()
-    page.add_wait(1.0)
+    add_wait(page, 1.0)
     asked = []
     page.confirm_change = lambda text: asked.append(text) or True
     page._clicked(120, 115)
@@ -211,8 +211,8 @@ def test_declined_move_changes_nothing(page):
 def test_button_in_an_unsaved_flow_cannot_be_deleted(page):
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     page._clicked(120, 115)
     page._delete_button()
     assert "daily" in page.status.text()
@@ -282,13 +282,12 @@ def test_step_editor_shows_button_labels_and_saves_keys():
 def test_library_actions_keep_the_step_being_edited(page):
     home(page)
     page.new_flow("daily", "Daily")
-    page._clicked(120, 115)
-    page.add_step()
+    page.add_step("tap_image")
     page._clicked(430, 320)
-    page.step_name.setText("Open shop")
+    type_name(page, "Open shop")
     answer(page, "Store")
     page._rename_button()
-    assert page.picks["target"].name == "Store"
+    assert page.target_select.currentText() == "Store"
     assert page.step_name.text() == "Open shop"
     assert page.step_list.currentRow() == 0
 
@@ -302,8 +301,8 @@ def test_button_flow_taps_the_real_match(page, multi_scale):
     page._use_as_marker()
     page._clear_boxes()
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     drag(page, (90, 90, 80, 60))
-    page.add_step()
     assert page.save()
     workflow = page.workflows.read(page.entry_path)
 

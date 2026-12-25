@@ -4,7 +4,7 @@ Pure functions only: no Qt, ADB, or storage access.
 """
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import count
@@ -146,9 +146,19 @@ def _visual(draft: FlowDraft) -> list[VisualStep]:
     return [item for item in draft.items if isinstance(item, VisualStep)]
 
 
-def next_number(draft: FlowDraft, extra: int = 0) -> int:
-    """The number for a new step when `extra` other steps are also being added."""
-    number = max((item.number for item in _visual(draft)), default=0) + 1 + extra
+def next_number(draft: FlowDraft, extra: int = 0, images: Iterable[str] = ()) -> int:
+    """The number for a new step when `extra` other steps are also being added.
+
+    Numbers in the names of `images` are taken: a deleted step keeps its images until
+    the flow is saved, and a new step must not pick them up.
+    """
+    prefix = f"{draft.flow_id}__s"
+    taken = [item.number for item in _visual(draft)] + [
+        int(name[len(prefix) :][:2])
+        for name in images
+        if is_builder_template(draft.flow_id, name)
+    ]
+    number = max(taken, default=0) + 1 + extra
     if number > MAX_NUMBER:
         raise ValueError(f"A flow can have at most {MAX_NUMBER} builder steps.")
     return number

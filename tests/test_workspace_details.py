@@ -7,6 +7,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from builder_steps import add_wait
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -56,9 +57,9 @@ def save_flow(window):
     page.set_target_resolution((1280, 720))
     page.load_image_bytes(png(1280, 720))
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page.set_box("target", (90, 90, 80, 60))
-    page.add_step()
-    page.add_wait(2)
+    add_wait(page, 2)
     assert page.save(), page.status.text()
     return page
 
@@ -135,7 +136,7 @@ def test_builder_text_fits_at_the_default_size(window):
     for button in (
         page.zoom_in_button,
         page.zoom_out_button,
-        page.add_from_flow_button,
+        page.undo_button,
         page.select_tool,
         page.draw_tool,
         page.add_button,
@@ -194,7 +195,7 @@ def test_run_exports_the_selected_flow_and_imports_it_elsewhere(
     window._navigate("Build Flow")
     save_flow(window)
     window.flow_builder_page.new_flow("weekly", "Weekly")
-    window.flow_builder_page.add_wait(1)
+    add_wait(window.flow_builder_page, 1)
     window.flow_builder_page.save()
     window._navigate("Run")
     run = window.run_page
@@ -210,7 +211,7 @@ def test_run_exports_the_selected_flow_and_imports_it_elsewhere(
     other = other_window(tmp_path, monkeypatch)
     builder = other.flow_builder_page
     builder.new_flow("mine", "Mine")
-    builder.add_wait(1)
+    add_wait(builder, 1)
     pick_file(monkeypatch, "getOpenFileName", tmp_path / "daily.zip")
     other.run_page.import_button.click()
     assert other.run_page.flows.currentItem().text() == "Daily"
@@ -226,7 +227,7 @@ def test_run_export_says_when_open_changes_are_left_out(window, tmp_path, monkey
     window._navigate("Build Flow")
     save_flow(window)
     builder = window.flow_builder_page
-    builder.add_wait(3)
+    add_wait(builder, 3)
     window._navigate("Run")
     pick_file(monkeypatch, "getSaveFileName", tmp_path / "daily.zip")
     window.run_page.export_button.click()

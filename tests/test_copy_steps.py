@@ -4,6 +4,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from builder_steps import add_wait, type_name
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from test_flow_builder_run import add_steps, finish, setup  # noqa: F401
@@ -42,7 +43,7 @@ def pick(page, *titles):  # noqa: F811
 
 def new_wait_flow(page, flow_id):  # noqa: F811
     page.new_flow(flow_id, flow_id.title())
-    page.add_wait(0.01)
+    add_wait(page, 0.01)
 
 
 def runs(page):  # noqa: F811
@@ -54,11 +55,11 @@ def runs(page):  # noqa: F811
 def test_a_drawn_image_is_copied_and_survives_its_first_flow(setup):  # noqa: F811
     app, page, adapter, _ = setup  # noqa: F811
     add_steps(page, 1)
+    page.add_step("tap_image")
     page.step_timeout.setValue(7)
     page.has_next.setChecked(True)
     page.set_box("target", (90, 90, 80, 60))
     page.set_box("next", (100, 100, 40, 30))
-    page.add_step()
     assert page.save()
     source, before = page.entry_path, page.entry_path.read_bytes()
 
@@ -89,8 +90,8 @@ def test_a_drawn_image_is_copied_and_survives_its_first_flow(setup):  # noqa: F8
 def test_a_button_stays_shared(page):  # noqa: F811
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     assert page.save()
     images = len(page.templates.list())
     new_wait_flow(page, "weekly")
@@ -103,12 +104,12 @@ def test_a_button_stays_shared(page):  # noqa: F811
 
 def test_copies_go_after_the_selected_step(page):  # noqa: F811
     page.new_flow("daily", "Daily")
-    page.add_wait(5)
-    page.add_wait(6)
+    add_wait(page, 5)
+    add_wait(page, 6)
     assert page.save()
     page.new_flow("weekly", "Weekly")
-    page.add_wait(1)
-    page.add_wait(2)
+    add_wait(page, 1)
+    add_wait(page, 2)
     page.step_list.setCurrentRow(0)
     pick(page, "Wait 5", "Wait 6")
     assert [i.seconds for i in page.draft.items] == [1, 5, 6, 2]
@@ -143,7 +144,6 @@ def test_images_inside_a_condition_are_copied(setup):  # noqa: F811
     pick(page, "02 ·")
     # Changing the copied step before the first save keeps its images.
     page.step_list.setCurrentRow(1)
-    page.update_step()
     runs(page)
     saved = page.workflows.read(page.entry_path).model_dump(mode="json")["steps"]
     refs = template_refs(saved)
@@ -159,8 +159,8 @@ def test_images_inside_a_condition_are_copied(setup):  # noqa: F811
 def test_steps_that_cannot_be_added_say_why(page):  # noqa: F811
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     assert page.save()
     daily = page.entry_path
     data = page.workflows.read(daily).model_dump(mode="json")
@@ -189,16 +189,16 @@ def other_size_flow(page):  # noqa: F811
 
     page.load_image_bytes(png(720, 1280))
     page.new_flow("portrait", "Portrait")
+    page.add_step("tap_image")
     page.set_box("target", (90, 90, 80, 60))
-    page.add_step()
     assert page.save(), page.status.text()
 
 
 def test_other_resolutions_are_not_mixed(page):  # noqa: F811
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     assert page.save()
     daily = page.entry_path
     other_size_flow(page)
@@ -225,13 +225,13 @@ def test_other_resolutions_are_not_mixed(page):  # noqa: F811
 def test_search_and_flow_filter(page):  # noqa: F811
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
-    page.add_wait(3)
+    add_wait(page, 3)
     assert page.save()
     page.new_flow("boss", "Boss")
-    page.step_name.setText("Next after win")
-    page.add_wait(4)
+    type_name(page, "Next after win")
+    add_wait(page, 4)
     assert page.save()
     page.new_flow("weekly", "Weekly")
     dialog = picker(page)
@@ -248,7 +248,7 @@ def test_search_and_flow_filter(page):  # noqa: F811
 
 def test_mouse_and_keyboard_choose_a_step(page):  # noqa: F811
     page.new_flow("daily", "Daily")
-    page.add_wait(3)
+    add_wait(page, 3)
     assert page.save()
     page.new_flow("weekly", "Weekly")
     dialog = picker(page)

@@ -20,9 +20,8 @@ WAIT = {"id": "pause", "action": "wait", "seconds": 0.1}
 
 def wait_flow(page, flow_id, name=None):  # noqa: F811
     page.new_flow(flow_id, name or flow_id)
-    page.set_action("wait")
+    page.add_step("wait")
     page.wait_seconds.setValue(0.1)
-    page.add_step()
     assert page.save(), page.status.text()
     return page.entry_path
 
@@ -32,9 +31,8 @@ def choices(page):  # noqa: F811
 
 
 def add_run_flow(page, flow_id):  # noqa: F811
-    page.set_action("run_flow")
+    page.add_step("run_flow")
     page.flow_choice.setCurrentIndex(page.flow_choice.findData(flow_id))
-    page.add_step()
 
 
 def edit_steps(monkeypatch, result):
@@ -87,9 +85,10 @@ def test_combined_flow_runs_the_other_flows(page):  # noqa: F811
 
 def test_run_flow_needs_a_flow(page):  # noqa: F811
     page.new_flow("main", "Main")
-    page.set_action("run_flow")
-    page.add_step()
-    assert page.draft.items == []
+    page.add_step("run_flow")
+    assert "Choose a flow" in page.step_list.item(0).text()
+    assert not page.save()
+    assert "Step 01" in page.status.text() and "Choose a flow" in page.status.text()
 
 
 def test_flows_that_would_call_themselves_are_not_offered(page):  # noqa: F811
@@ -99,19 +98,17 @@ def test_flows_that_would_call_themselves_are_not_offered(page):  # noqa: F811
     add_run_flow(page, "daily")
     assert page.save()
     page.open_flow(daily)
-    page.set_action("run_flow")
+    page.add_step("run_flow")
     assert choices(page) == ["shop"]
 
 
 def test_repeat_runs_its_steps_again(page, monkeypatch):  # noqa: F811
     page.new_flow("main", "Main")
-    page.set_action("repeat")
+    page.add_step("repeat")
     page.repeat_count.setValue(3)
-    page.add_step()
-    assert page.draft.items == []  # nothing to repeat yet
+    assert not page.save()  # nothing to repeat yet
     edit_steps(monkeypatch, [WAIT])
     page.repeat_button.click()
-    page.add_step()
     assert page.save(), page.status.text()
     (step,) = steps(page)
     assert (step.action, step.count, len(step.steps)) == ("loop", 3, 1)
@@ -124,22 +121,16 @@ def test_selecting_a_step_shows_what_it_does(page, monkeypatch):  # noqa: F811
     page.new_flow("main", "Main")
     add_run_flow(page, "daily")
     edit_steps(monkeypatch, [WAIT])
-    page.set_action("repeat")
+    page.add_step("repeat")
     page.repeat_button.click()
     page.repeat_count.setValue(4)
-    page.add_step()
-    page.set_action("wait")
-    page.repeat_count.setValue(1)
-    page.step_list.setCurrentRow(-1)
-    page.step_list.setCurrentRow(1)
-    assert page.action.currentData() == "repeat"
-    assert (page.repeat_count.value(), page.repeat_steps) == (4, [WAIT])
     page.step_list.setCurrentRow(0)
     assert page.action.currentData() == "run_flow"
     assert page.flow_choice.currentData() == "daily"
-    page.set_action("wait_image")
-    page.update_step()  # no image to look for: the step must stay as it is
-    assert page.draft.items[0].kind == "run_flow"
+    page.step_list.setCurrentRow(1)
+    assert page.action.currentData() == "repeat"
+    assert page.repeat_count.value() == 4
+    assert page.repeat_button.text().startswith("Steps: 1 ")
 
 
 def test_repeat_with_buttons_records_their_resolution(page, monkeypatch):  # noqa: F811
@@ -149,9 +140,8 @@ def test_repeat_with_buttons_records_their_resolution(page, monkeypatch):  # noq
     edit_steps(
         monkeypatch, [{"id": "a", "action": "detect", "template": button.key}]
     )
-    page.set_action("repeat")
+    page.add_step("repeat")
     page.repeat_button.click()
-    page.add_step()
     assert page.draft.resolution == (1280, 720)
     page._delete_button()
     page.current_button = button
@@ -185,7 +175,7 @@ def test_test_step_reports_a_missing_flow(setup):  # noqa: F811
 
 def test_rename_keeps_unsaved_steps_unsaved(page):  # noqa: F811
     path = wait_flow(page, "daily", "Daily")
-    page.add_step()
+    page.add_step("wait")
     answer(page, "Morning")
     page._rename_flow()
     saved = page.workflows.read(path)
@@ -227,8 +217,8 @@ def test_flow_in_use_stays_open_after_delete_is_refused(page):  # noqa: F811
 def test_export_and_import_on_another_computer(page, tmp_path):  # noqa: F811
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     page.export_flow(tmp_path / "daily.zip")  # saves first
     assert not page.dirty
 
@@ -244,8 +234,8 @@ def test_export_and_import_on_another_computer(page, tmp_path):  # noqa: F811
 def test_import_json_names_missing_images(page, tmp_path):  # noqa: F811
     home(page)
     page.new_flow("daily", "Daily")
+    page.add_step("tap_image")
     page._clicked(120, 115)
-    page.add_step()
     assert page.save()
     (tmp_path / "other").mkdir()
     other = make_page(tmp_path / "other")

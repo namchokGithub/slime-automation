@@ -110,8 +110,8 @@ def setup(tmp_path):
 
 def add_steps(page, count):
     for _ in range(count):
+        page.add_step("tap_image")
         page.set_box("target", (100, 100, 40, 30))
-        page.add_step()
 
 
 def finish(app, page):
@@ -183,9 +183,8 @@ def test_confirmation_asked_once_per_session(setup):
 def test_test_step_runs_only_that_step(setup):
     app, page, adapter, _ = setup
     add_steps(page, 2)
-    page.set_action("tap_point")
+    page.add_step("tap_point")
     page.set_box("target", (200, 200, 10, 10))
-    page.add_step()
     page.test_step(2)
     finish(app, page)
     assert adapter.taps == [("test-serial", 205, 205)]
@@ -204,8 +203,8 @@ def test_test_step_unsaved_uses_temp_and_cleans_up(setup):
 
 def test_test_step_cleanup_on_failure(setup):
     app, page, adapter, _ = setup
-    page.step_timeout.setValue(0.5)
     add_steps(page, 1)
+    page.step_timeout.setValue(0.5)
     adapter.missing = {"daily__s01_target"}
     page.test_step(0)
     finish(app, page)
@@ -226,9 +225,8 @@ def test_stop(setup):
 
 def test_unexpected_screen_no_tap(setup):
     app, page, adapter, _ = setup
-    page.check_other.setChecked(True)
-    page.set_box("check", (0, 0, 20, 20))
     add_steps(page, 1)
+    page.set_box("check", (0, 0, 20, 20))
     assert page.save()
     adapter.missing = {"daily__s01_check"}
     page.run_flow()
@@ -264,8 +262,8 @@ def test_running_disables_editing(setup):
 def test_failed_run_notifies_error(setup):
     app, page, adapter, _ = setup
     host = NotificationHost(page)
-    page.step_timeout.setValue(0.5)
     add_steps(page, 1)
+    page.step_timeout.setValue(0.5)
     adapter.missing = {"daily__s01_target"}
     page.run_flow()
     finish(app, page)
