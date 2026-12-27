@@ -69,6 +69,76 @@ def find_templates(
     ]
 
 
+# The quick search looks at a smaller copy of the screen first. These values keep its
+# results the same as those of a full search; see tests/test_match_speed.py.
+_MIN_SMALL_SIDE = 12  # pixels of the shrunk template
+_MIN_THRESHOLD = 0.6  # a lower one accepts too many places to check them again
+_SMALL_MARGIN = 0.25  # how much lower the score in the smaller copy can be
+_MAX_PLACES = 5
+
+
+def _shrink_factor(width: int, height: int) -> int:
+    """How much smaller a template can be while it keeps enough pixels."""
+    side = min(width, height)
+    return next((f for f in (4, 2) if side >= f * _MIN_SMALL_SIDE), 1)
+
+
+def _best(
+    area: NDArray[np.uint8], template: NDArray[np.uint8]
+) -> tuple[float, tuple[int, int]]:
+    scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, position = cv2.minMaxLoc(scores)
+    return float(score), position
+
+
+def _quick_best(
+    region: NDArray[np.uint8],
+    template: NDArray[np.uint8],
+    threshold: float,
+    copies: dict[int, NDArray[np.uint8]],
+) -> tuple[float, tuple[int, int]] | None:
+    """Find likely places in a smaller copy, then check them at full size.
+
+    The result is the first place that reaches the threshold, or None. `copies` keeps
+    the smaller copies of the region. When shrinking would lose the detail of the
+    template, the whole region is searched at full size.
+    """
+    height, width = region.shape[:2]
+    th, tw = template.shape[:2]
+    factor = _shrink_factor(tw, th) if threshold >= _MIN_THRESHOLD else 1
+    if factor > 1:
+        size = (max(1, round(tw / factor)), max(1, round(th / factor)))
+        small = cv2.resize(template, size, interpolation=cv2.INTER_AREA)
+        if factor not in copies:
+            copies[factor] = cv2.resize(
+                region,
+                (max(1, width // factor), max(1, height // factor)),
+                interpolation=cv2.INTER_AREA,
+            )
+        copy = copies[factor]
+        fits = size[0] <= copy.shape[1] and size[1] <= copy.shape[0]
+        if not fits or small.std() < template.std() / 2:
+            factor = 1
+    if factor == 1:
+        found = _best(region, template)
+        return found if found[0] >= threshold else None
+    scores = cv2.matchTemplate(copy, small, cv2.TM_CCOEFF_NORMED)
+    across, down = width / copy.shape[1], height / copy.shape[0]
+    margin = 2 * factor
+    for _ in range(_MAX_PLACES):
+        _, score, _, (px, py) = cv2.minMaxLoc(scores)
+        if score < threshold - _SMALL_MARGIN:
+            break
+        left = min(max(0, int(px * across) - margin), width - tw)
+        top = min(max(0, int(py * down) - margin), height - th)
+        area = region[top : top + th + 2 * margin, left : left + tw + 2 * margin]
+        exact, (dx, dy) = _best(area, template)
+        if exact >= threshold:
+            return exact, (left + dx, top + dy)
+        scores[max(0, py - 2) : py + 3, max(0, px - 2) : px + 3] = -1
+    return None
+
+
 def score_templates(
     screenshot: NDArray[np.uint8],
     templates: Mapping[str, NDArray[np.uint8]],
@@ -79,7 +149,11 @@ def score_templates(
     stop_at: float | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[Match]:
-    """Return each usable template's best score, including negative values."""
+    """Return each usable template's best score, including negative values.
+
+    With `stop_at`, the first size that reaches that score is enough, and a score below
+    it can be missing or too low.
+    """
     if not isfinite(min_scale) or not 0.02 <= min_scale <= 2:
         raise MatchError("Minimum scale must be 2–200% in 2% steps.")
     if abs(min_scale * 50 - round(min_scale * 50)) > 1e-9:
@@ -121,6 +195,7 @@ def score_templates(
         else:
             scales = (1.0,)
         seen = set()
+        copies: dict[int, NDArray[np.uint8]] = {}
         for scale in scales:
             if cancelled and cancelled():
                 return []
@@ -139,13 +214,17 @@ def score_templates(
             )
             if np.all(resized == resized[0, 0]):
                 continue
-            scores = cv2.matchTemplate(region, resized, cv2.TM_CCOEFF_NORMED)
-            _, score, _, position = cv2.minMaxLoc(scores)
+            if stop_at is None or scale == 1:
+                score, position = _best(region, resized)
+            elif found := _quick_best(region, resized, stop_at, copies):
+                score, position = found
+            else:
+                continue
             if best is None or score > best.score:
                 best = Match(
                     name,
                     (x + position[0], y + position[1], sw, sh),
-                    float(score),
+                    score,
                     scale,
                 )
             if stop_at is not None and best.score >= stop_at:

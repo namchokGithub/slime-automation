@@ -265,6 +265,9 @@ class WorkflowRunner:
                             )
                     raise
         finally:
+            log_times = getattr(self.device, "log_times", None)
+            if callable(log_times):
+                log_times()
             if restore_cancelled:
                 self.device.cancelled = previous_cancelled
             with self.control:

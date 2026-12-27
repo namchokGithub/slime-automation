@@ -43,7 +43,7 @@ When a dry run fails, the app tries to save a diagnostic screenshot under `.slim
 
 ## Logs
 
-Logs shows up to 1,000 messages from memory, with a severity filter and export. Image checks also appear here.
+Logs shows up to 1,000 messages from memory, with a severity filter and export. Image checks also appear here. After each run, a line such as `Image checks: 12. Average times: screenshot 210 ms (longest 340), decode 11 ms (longest 14), search 28 ms (longest 160).` shows where the time went: taking the screenshot over ADB, reading the PNG, and searching for the image.
 
 ## Settings
 
