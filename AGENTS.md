@@ -15,7 +15,7 @@ Shared instructions for AI coding agents working in this repository, regardless 
 
 - **Project:** Slime Automation
 - **Purpose:** A local Windows desktop application for automating daily quests in SLIME: ISEKAI Memories on BlueStacks 5 using ADB and image matching.
-- **Current state:** Frameless desktop app with Run for live execution of saved local flows, Build Flow for editing and testing steps, Connect for device selection, and Tools for dry runs, read-only retry checks, the Library of saved Screens and images, Logs, and Settings. It uses dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
+- **Current state:** Frameless desktop app with Run for live execution, import, and export of saved local flows, Build Flow for editing, combining, dry-running, and testing flows, Connect for device selection, and Tools for dry runs of any workflow, read-only retry checks, the Library of saved Screens and images, Logs, and Settings. It uses dark and light themes. The bundled `workflows/predator_observe/` files only detect screens. No playable game workflow is bundled or verified.
 - **Requirements and roadmap:** `Overview.md`.
 - **Current behavior:** `docs/architecture.md`, `docs/workflows.md` (engine and Flow Builder), `docs/tools.md` (Tools pages and local data), and `DESIGN.md` (UI).
 - **Improvement candidates:** `docs/system-context.md`.
@@ -52,8 +52,8 @@ slime-automation/
   src/slime_automation/
     app.py                 # Entry point and logging setup
     adb/                   # ADB client
-    engine/                # Workflow models, runner, device adapter, Flow Builder conversion
-    storage/               # Screen, Button, template, workflow, and flow stores
+    engine/                # Workflow models, runner, device adapter and lock, dry run and retry checks, Build Flow conversion
+    storage/               # Screen, Button, template, workflow, and flow stores, ZIP bundles
     vision/                # Template matching, image resizing, retry-count OCR
     ui/                    # Main window, pages, dialogs, widgets, and themes
   tests/                   # Local tests
