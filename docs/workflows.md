@@ -79,10 +79,11 @@ During a run of the open flow, a green outline in the list marks the step that i
 
 Click the flow name at the top to open another flow. The list shows the last changed flow first, with its ID, number of steps, and date. Type to search by name or ID, then press Enter or click. Run has the same search above **Saved flows**.
 
-The **⋯** menu beside **New flow** works on the open flow. **Duplicate**, **Export**, and **Edit JSON** save it first if it has changes.
+The **⋯** menu beside **New flow** works on the open flow, except **Combine flows** and **Import**. **Duplicate**, **Export**, and **Edit JSON** save it first if it has changes.
 
 - **Rename** changes the display name and saves only that. The flow ID never changes, because other flows refer to it.
 - **Duplicate** copies the flow and the images that belong to it. The copy uses the same Screens and Buttons.
+- **Combine flows** makes a new flow with copies of all steps of two or more saved flows. Click the flows to add, in order; the same flow can be added more than once. The new flow opens unsaved, so check it and choose **Save flow**. The chosen flows do not change, and later changes to them do not reach the new flow. To keep that link, use **Run Flow** steps instead. Buttons stay shared, and images that were drawn for one step are copied. The new time limit is the sum of the limits, up to 3600 seconds. A workflow file holds at most 100 main steps, and a main tap counts as two. A flow cannot be added when it was made for another resolution than the others, an image or a flow that it runs is missing, or it has a step that was not made in Build Flow. The list says why.
 - **Delete** removes the flow and its own images. It is refused while another flow runs this one. Screens, Buttons, and images that another flow uses are kept.
 - **Export** writes a ZIP file with the flow, every flow it runs, their images, and the Screens of the Buttons they use, with all Buttons on those Screens. It is refused if an image or a flow is missing.
 - **Import** accepts that ZIP file, or a workflow JSON file without images. An import never changes local data. Anything that is already here and identical is reused. A flow, Screen, or image that differs from the local one is added as a numbered copy, such as `daily_2`, and the imported flow uses the copy. If an import fails, everything it added is removed.

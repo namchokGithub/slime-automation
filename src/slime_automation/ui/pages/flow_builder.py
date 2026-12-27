@@ -4,7 +4,7 @@ import html
 import logging
 import re
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -70,6 +70,7 @@ from slime_automation.engine.dryrun import DryRunError, prepare_dry_run
 from slime_automation.engine.flow_builder import (
     FLOW_ID_PATTERN,
     IMAGE_KINDS,
+    MAX_NUMBER,
     SCREEN_THRESHOLD,
     UNCHECKED_KINDS,
     BranchPath,
@@ -136,8 +137,10 @@ from slime_automation.storage.workflows import (
     WorkflowStore,
     WorkflowStoreError,
 )
+from slime_automation.ui.dialogs.combine_flows import CombineFlowsDialog, FlowPart
 from slime_automation.ui.dialogs.diagnostic import DiagnosticRecord, DiagnosticViewer
 from slime_automation.ui.dialogs.flow_json import FlowJsonDialog
+from slime_automation.ui.dialogs.new_flow import NewFlowDialog
 from slime_automation.ui.dialogs.normalize_image import NormalizeImageDialog
 from slime_automation.ui.dialogs.step_editor import StepEditor
 from slime_automation.ui.dialogs.step_order import StepOrderDialog
@@ -194,6 +197,7 @@ ACTIONS = {
 }
 TAP_KINDS = ("tap_image", "tap_point")
 MAX_UNDO = 100
+MAX_TIME, MAX_RUN_STEPS = 3600.0, 10000  # the most that a workflow file allows
 INPUT_ACTIONS = ("tap", "tap_template", "swipe", "tap_center", "press_key")
 
 
@@ -213,87 +217,6 @@ class Snapshot:
 
 def to_qimage(image: NDArray[np.uint8]) -> QImage:
     return QImage.fromData(encode_png(image), "PNG")
-
-
-class NewFlowDialog(QDialog):
-    """Single-step dialog for creating a flow with inline validation."""
-
-    def __init__(
-        self,
-        taken_ids: set[str],
-        parent=None,
-        *,
-        title: str = "New flow",
-        flow_id: str = "",
-        name: str = "",
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setMinimumWidth(380)
-        self._taken = {item.casefold() for item in taken_ids}
-        self.flow_id = ""
-        self.flow_name = ""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
-        heading = QLabel(title)
-        heading.setObjectName("sectionTitle")
-        layout.addWidget(heading)
-        form = QFormLayout()
-        form.setSpacing(8)
-        self.id_input = QLineEdit(flow_id)
-        self.id_input.setPlaceholderText("e.g. daily_predator")
-        self.name_input = QLineEdit(name)
-        self.name_input.setMaxLength(120)
-        self.name_input.setPlaceholderText("Optional display name")
-        form.addRow("Flow ID", self.id_input)
-        form.addRow("Flow name", self.name_input)
-        layout.addLayout(form)
-        self.warning = QLabel("")
-        self.warning.setWordWrap(True)
-        self.warning.setStyleSheet("color: #E06C75; font-size: 12px;")
-        self.warning.hide()
-        layout.addWidget(self.warning)
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        self.buttons.accepted.connect(self._submit)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
-        self.id_input.textChanged.connect(self._validate_live)
-        self.id_input.setFocus()
-
-    def _error_for(self, raw_id: str) -> str:
-        flow_id = raw_id.strip()
-        if not flow_id:
-            return "Enter a Flow ID (letters, digits, '_' or '-', up to 64)."
-        if not re.fullmatch(FLOW_ID_PATTERN, flow_id):
-            return "Flow ID must be 1–64 letters, digits, '_' or '-'."
-        if flow_id.casefold() in self._taken:
-            return f"A workflow with ID '{flow_id}' already exists."
-        return ""
-
-    def _validate_live(self, text: str) -> None:
-        if not text.strip():
-            self.warning.hide()
-            return
-        error = self._error_for(text)
-        if error:
-            self.warning.setText(error)
-            self.warning.show()
-        else:
-            self.warning.hide()
-
-    def _submit(self) -> None:
-        error = self._error_for(self.id_input.text())
-        if error:
-            self.warning.setText(error)
-            self.warning.show()
-            self.id_input.setFocus()
-            return
-        self.flow_id = self.id_input.text().strip()
-        self.flow_name = self.name_input.text().strip() or self.flow_id
-        self.accept()
 
 
 class FitCropView(CropView):
@@ -609,6 +532,7 @@ class FlowBuilderPage(QWidget):
             ("Redo", self.redo),
             ("Rename…", self._rename_flow),
             ("Duplicate…", self._ask_duplicate_flow),
+            ("Combine flows…", self._ask_combine_flows),
             ("Delete", self._delete_flow),
             ("Import…", self._ask_import),
             ("Export…", self._ask_export),
@@ -1334,15 +1258,7 @@ class FlowBuilderPage(QWidget):
             return
         if not self._may_discard():
             return
-        self.draft = FlowDraft(flow_id=flow_id, name=name or flow_id, items=[])
-        self.entry_path = None
-        self.expected = None
-        self.pending_images = {}
-        self.dirty = True
-        self._clear_undo()
-        self.flow_timeout.setValue(self.draft.timeout)
-        self.refresh()
-        self._render_steps()
+        self._show_new_flow(FlowDraft(flow_id=flow_id, name=name or flow_id))
         notify(
             self,
             f"New flow '{flow_id}'. Add steps, then Save.",
@@ -1430,6 +1346,99 @@ class FlowBuilderPage(QWidget):
         self.draft.name = name
         self.refresh()
         self._done(f"Renamed to '{name}'.")
+
+    def _show_new_flow(
+        self, draft: FlowDraft, images: dict[str, bytes] | None = None
+    ) -> None:
+        """Open a flow that is not saved yet, with the images it adds."""
+        self.draft = draft
+        self.entry_path = None
+        self.expected = None
+        self.pending_images = images or {}
+        self.dirty = True
+        self._clear_undo()
+        self.flow_timeout.setValue(draft.timeout)
+        self.refresh()
+        self._render_steps(0 if draft.items else ())
+
+    def flow_parts(self) -> list[FlowPart]:
+        """The saved flows, and why some cannot be part of a combined flow."""
+        with self._reading_once():
+            usable = self._usable_images()
+            flows = self.step_names()[1]
+            parts = []
+            for entry in self.workflows.list():
+                if entry.builtin:
+                    continue
+                if entry.workflow is None:
+                    parts.append(FlowPart(entry))
+                    continue
+                draft = from_workflow(entry.workflow)
+                data = entry.workflow.model_dump(mode="json")["steps"]
+                if any(isinstance(item, LockedStep) for item in draft.items):
+                    problem = "Has a step that was not made in Build Flow."
+                else:
+                    problem = self._missing_part(data, usable, flows)
+                parts.append(
+                    FlowPart(
+                        entry,
+                        steps=len(draft.items),
+                        lines=len(data),
+                        uses_screen=uses_screen(data),
+                        problem=problem,
+                    )
+                )
+        return parts
+
+    def _ask_combine_flows(self) -> None:
+        try:
+            parts = self.flow_parts()
+            taken = {e.workflow.id for e in self.workflows.list() if e.workflow}
+        except OSError as exc:
+            self._error(f"Cannot read workflows: {exc}")
+            return
+        dialog = CombineFlowsDialog(parts, taken, self)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        chosen = dialog.chosen()
+        # Left open until the app exits, its widgets can crash PySide at exit.
+        dialog.deleteLater()
+        if accepted:
+            self.combine_flows(dialog.flow_id, dialog.flow_name, chosen)
+
+    def combine_flows(self, flow_id: str, name: str, parts: list[FlowPart]) -> None:
+        """Open a new flow with copies of the steps of saved flows, in this order."""
+        if not self._may_discard():
+            return
+        workflows = [part.workflow for part in parts]
+        sources = [
+            (workflow.id, item)
+            for workflow in workflows
+            for item in from_workflow(workflow).items
+        ]
+        try:
+            with self._reading_once():
+                first = next_number(FlowDraft(flow_id, name), images=self._step_images())
+                copies, images = self._copy_steps(sources, flow_id, {}, first=first)
+        except (OSError, ValueError) as exc:
+            self._error(f"Not combined: {exc}")
+            return
+        resolution = next(
+            (p.workflow.resolution for p in parts if p.uses_screen), None
+        )
+        draft = FlowDraft(
+            flow_id=flow_id,
+            name=name,
+            items=copies,
+            timeout=min(MAX_TIME, sum(w.timeout for w in workflows)),
+            max_steps=min(MAX_RUN_STEPS, sum(w.max_steps for w in workflows)),
+            resolution=tuple(resolution) if resolution else None,
+        )
+        self._show_new_flow(draft, images)
+        if draft.resolution is not None:
+            self.set_target_resolution(draft.resolution)
+        self._done(
+            f"{len(parts)} flows combined into '{flow_id}'. Check the steps, then Save."
+        )
 
     def _ask_duplicate_flow(self) -> None:
         if not self._flow_is_saved():
@@ -3466,22 +3475,35 @@ class FlowBuilderPage(QWidget):
 
     # ----- steps of other flows ---------------------------------------------------
 
+    def _usable_images(self) -> set[str]:
+        return {
+            ref for ref, record in self._step_images().items() if record.path.is_file()
+        }
+
+    @staticmethod
+    def _missing_part(
+        data: list[dict], images: Collection[str], flows: Collection[str]
+    ) -> str:
+        """What saved steps refer to that no longer exists."""
+        if any(ref not in images for ref in template_refs(data)):
+            return "An image is missing."
+        if any(name not in flows for name in workflow_refs(data)):
+            return "The flow it runs is missing."
+        return ""
+
     def step_choices(self) -> list[FlowChoices]:
         """The steps of the other saved flows, and why some cannot be added."""
         records = self._step_images()
-        usable = {ref for ref, record in records.items() if record.path.is_file()}
+        usable = self._usable_images()
         labels, flows = self.step_names()
         callable_flows = self._callable_flows(builtin=True)
         needed = self.draft.resolution if self._has_screen_steps() else None
 
         def problem(data: list[dict], resolution: tuple[int, int] | None) -> str:
-            if template_refs(data) - usable:
-                return "An image of this step is missing."
-            for name in workflow_refs(data):
-                if name not in flows:
-                    return "The flow it runs is missing."
-                if name not in callable_flows:
-                    return "This flow would run itself."
+            if missing := self._missing_part(data, usable, flows):
+                return missing
+            if workflow_refs(data) - callable_flows.keys():
+                return "This flow would run itself."
             if uses_screen(data) and self._has_screen_steps() and resolution != needed:
                 if resolution is None:
                     return "Its flow has no recorded resolution."
@@ -3577,34 +3599,10 @@ class FlowBuilderPage(QWidget):
         resolution: tuple[int, int] | None,
     ) -> bool:
         """Copy steps, each with the ID of its flow, below the selected step."""
-        records = self._step_images()
-        pending = self.pending_images
-        private = pending.keys() | {
-            ref
-            for ref, record in records.items()
-            if not record.key and is_builder_template(record.category, record.name)
-        }
-        copies: list[VisualStep] = []
-        images: dict[str, bytes] = {}
         try:
-            for flow_id, source in steps:
-                step, names = copy_step(
-                    source,
-                    flow_id,
-                    self.draft.flow_id,
-                    self._new_number(len(copies)),
-                    private,
-                )
-                copies.append(step)
-                for new, old in names.items():
-                    images[new] = (
-                        pending[old]
-                        if old in pending
-                        else records[old].path.read_bytes()
-                    )
-                used = template_refs(step_data(self.draft.flow_id, step))
-                if used - records.keys() - images.keys():
-                    raise ValueError("An image of these steps is missing.")
+            copies, images = self._copy_steps(
+                steps, self.draft.flow_id, self.pending_images, first=self._new_number()
+            )
         except (OSError, ValueError) as exc:
             self._error(f"Not added: {exc}")
             return False
@@ -3620,6 +3618,37 @@ class FlowBuilderPage(QWidget):
         self.dirty = True
         self._render_steps(at + len(copies) - 1)
         return True
+
+    def _copy_steps(
+        self,
+        steps: list[tuple[str, VisualStep]],
+        flow_id: str,
+        pending: Mapping[str, bytes],
+        *,
+        first: int,
+    ) -> tuple[list[VisualStep], dict[str, bytes]]:
+        """Copies for flow `flow_id`, numbered from `first`, and their new images."""
+        if first + len(steps) - 1 > MAX_NUMBER:
+            raise ValueError(f"A flow can have at most {MAX_NUMBER} builder steps.")
+        records = self._step_images()
+        private = pending.keys() | {
+            ref
+            for ref, record in records.items()
+            if not record.key and is_builder_template(record.category, record.name)
+        }
+        copies: list[VisualStep] = []
+        images: dict[str, bytes] = {}
+        for number, (source_id, source) in enumerate(steps, first):
+            step, names = copy_step(source, source_id, flow_id, number, private)
+            copies.append(step)
+            for new, old in names.items():
+                images[new] = (
+                    pending[old] if old in pending else records[old].path.read_bytes()
+                )
+            used = template_refs(step_data(flow_id, step))
+            if used - records.keys() - images.keys():
+                raise ValueError("An image of these steps is missing.")
+        return copies, images
 
     def _step_selected(self, *_rows) -> None:
         self._undo_key = ""
