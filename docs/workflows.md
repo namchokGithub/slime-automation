@@ -6,7 +6,7 @@ The engine is also available through the GUI: Build Flow builds and manages flow
 
 An optional workflow `resolution` `[width, height]` records the screen size that the steps were made for. Before the first step, the runner compares it with the size of a device screenshot, and does the same for every sub-workflow the run can reach. A difference stops both live and dry runs with no input sent. A workflow without `resolution` runs without this check.
 
-Supported actions: `tap`, `tap_template`, `swipe`, `tap_center`, `press_key`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. Loops and nesting are bounded by `count` and the root workflow `max_steps` and `timeout`. Condition steps contain `then` and `otherwise` lists. `wait_for` supports bounded `retry_limit`; retries only repeat detection, never an input action. Optional ROI `[x, y, width, height]` is in screenshot pixels. A `stop` step raises `WorkflowStopped`.
+Supported actions: `tap`, `tap_template`, `swipe`, `tap_center`, `press_key`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `retry`, `run_workflow`, and `stop`. Loops, retries, and nesting are bounded by `count` and the root workflow `max_steps` and `timeout`. Condition steps contain `then` and `otherwise` lists. `wait_for` supports bounded `retry_limit`; retries only repeat detection, never an input action. Optional ROI `[x, y, width, height]` is in screenshot pixels. A `stop` step raises `WorkflowStopped`.
 
 `tap_center` and `press_key` are the exceptions to checking the screen before input, by user decision (2026-12-25). They have no `expected_state` and send the input whatever is on the screen, so put a `wait_for` step before them when the screen matters. `tap_center` taps the middle of the current screen. `press_key` sends one Android key through ADB: Back, Enter, Space, Tab, an arrow, a letter, or a digit. A key that BlueStacks itself maps to a control may not work this way, because BlueStacks reads those from its own window.
 
@@ -43,6 +43,7 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 | Wait | `sNN_delay` (`wait`) |
 | Condition | `sNN_cond` (`condition` on the drawn image, with the **Then** and **Else** steps as `then` and `otherwise`) |
 | Repeat | `sNN_loop` (`loop`, 1–100 times) |
+| Retry | `sNN_retry` (`retry`, 1–100 tries) |
 | Tap Center | `sNN_center` (`tap_center`), no screen check |
 | Press Key | `sNN_key` (`press_key`), no screen check |
 | Run Flow | `sNN_flow` (`run_workflow`) |
@@ -50,6 +51,17 @@ Flow Builder edits ordinary workflow JSON and templates; it does not add a new f
 A **Condition** step looks for its image for the time in **Wait up to**. It starts **Then** as soon as the image appears, and **Else** when the time ends. New conditions wait 5 seconds. **Check once** (0) looks at the screen one time, which is also what conditions saved by older versions do. A long wait slows down every round of a repeat that ends in **Else**. The time counts toward the time limit of the flow, and is saved as `timeout` on the `condition` step. Older app versions refuse a flow with this field; it is left out when the value is 0. **Then** and **Else** open a step editor with a form for each engine action, and either branch may be empty. The step list shows the first five steps of each branch under the condition. Branch steps can use any engine action and any saved template.
 
 A **Repeat** step runs the steps inside it a set number of times. Edit them in the step list or with **Steps · Edit**. It needs at least one step.
+
+A **Retry** step runs the steps inside it until the image in **Until** appears, for at most the number of **Tries**. New retries have 3 tries.
+
+- It looks at the screen once before the first try. If the image is already there, the steps inside do not run.
+- After each try it waits for the image for the time in **Wait up to** (5 seconds in new steps), and ends as soon as the image appears.
+- A step inside that does not find its image only ends that try: the retry then looks for its own image and tries again. Stop, a lost device, and the time and step limits of a flow still end the run.
+- If the image never appears, **Stop the run** ends the run with an error, and **Continue** goes on with the next step.
+- A tap inside waits its full **Wait up to** time in every try that does not find its target, so 5 seconds suits it better than 30.
+- A dry run does the steps inside once and does not look for the image, because nothing is tapped.
+
+It is saved as a `retry` step with `template`, `timeout`, `count`, `steps`, and `on_failure` (`stop` or `continue`). Older app versions refuse a flow with this step.
 
 A **Run Flow** step runs another saved flow, so one flow can combine several. The list leaves out flows that would call the open flow again. The other flow runs as it was last saved. Its time counts toward the time limit of the flow that runs it, so raise **Time limit** in **⋯ > Flow settings** for a combined flow. All flows in one run must have the same resolution.
 
@@ -59,7 +71,7 @@ A **Run Flow** step runs another saved flow, so one flow can combine several. Th
 
 **Disable** in the same menu (Ctrl+E) keeps a step in the flow, but Run flow and Dry run skip it and everything inside it. **Enable** turns it on again. **Test step** runs a disabled step. A flow whose steps are all disabled does not run. The step is saved with `"enabled": false`. Steps that are on have no such field, so older app versions can still open flows without disabled steps, but they refuse a flow that has one.
 
-The steps inside a condition or a repeat have their own rows below it. Select one to edit, duplicate, move, disable, delete, or test it. **+ Step** then adds the new step after it, in the same branch, and **Then** and **Else** add to the end of theirs. To add a main step again, select a main step first. The settings of these inside steps work like those of a main step: click a Button on the image to choose the target, and every change applies at once. Three things differ:
+The steps inside a condition, a repeat, or a retry have their own rows below it. Select one to edit, duplicate, move, disable, delete, or test it. **+ Step** then adds the new step after it, in the same branch, and **Then** and **Else** add to the end of theirs. To add a main step again, select a main step first. The settings of these inside steps work like those of a main step: click a Button on the image to choose the target, and every change applies at once. Three things differ:
 
 - They use saved Buttons or images only. An area that you draw becomes a Button.
 - A tap keeps two times. **Wait up to** is how long it looks for its screen check and its target, and **Next screen** is how long it waits for the next screen after the tap. The run stops if the target does not appear in time. New taps wait 30 seconds. **Check once** (0) looks at the screen one time, which is also what taps saved by older versions do. The time is saved as `wait_limit` on the `tap` or `tap_template` step. Older app versions refuse a flow with this field; it is left out when the value is 0.
@@ -128,4 +140,4 @@ Drag steps in the list, or use Alt+Up and Alt+Down, to reorder them. Right-click
 
 Loaded images are normalized in memory to the device resolution (remembered as `target_resolution` in `preferences.json`). It comes from captures, saved Screens, and the open flow. When it is not known, Build Flow reads it from the selected device, or asks for it and suggests the size of the image. Click the size under the screenshot to change it. Captures from the device are already native. The first box you add to a flow records that resolution in the flow, and the flow then rejects boxes from screenshots of another size. Opening a flow restores its resolution as the target size. A flow saved before this check existed shows a warning when opened. Redraw one of its steps and save to record the resolution. JPG input is accepted but may match less reliably.
 
-**Test step** runs only that step's generated steps, including the branch that matches for a condition, every round of a repeat, and the saved version of any flow it runs; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Dry run** saves the flow and checks its images on the device without sending taps or keys, so it needs no confirmation. The game stays on the same screen, so a flow with several screens stops at the first step that needs the next one. **Run flow** saves first, then resolves referenced templates and sub-workflows before starting. **Test step** and **Run flow** send real input after a confirmation shown once per device per session. Run also uses that preflight and the same worker, confirmation, and stop controls. It executes the saved version and leaves unsaved editor changes intact. During live execution, flow editing, device changes, and dry runs are disabled.
+**Test step** runs only that step's generated steps, including the branch that matches for a condition, every round of a repeat, the tries of a retry, and the saved version of any flow it runs; unsaved crops are written to `.slime-automation/tmp/` for the test and deleted afterwards. **Dry run** saves the flow and checks its images on the device without sending taps or keys, so it needs no confirmation. The game stays on the same screen, so a flow with several screens stops at the first step that needs the next one. **Run flow** saves first, then resolves referenced templates and sub-workflows before starting. **Test step** and **Run flow** send real input after a confirmation shown once per device per session. Run also uses that preflight and the same worker, confirmation, and stop controls. It executes the saved version and leaves unsaved editor changes intact. During live execution, flow editing, device changes, and dry runs are disabled.

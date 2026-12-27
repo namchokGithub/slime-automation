@@ -31,6 +31,7 @@ from slime_automation.ui.pages.settings import (
 )
 
 TAPS = ("tap", "tap_template")
+CHECKS = ("condition", "retry")  # their timeout can be 0, which checks once
 
 
 class StepFormError(ValueError):
@@ -49,6 +50,7 @@ class StepEditor(QDialog):
         "wait",
         "condition",
         "loop",
+        "retry",
         "run_workflow",
         "stop",
     )
@@ -142,8 +144,15 @@ class StepEditor(QDialog):
         self.retry = self._integer(0, 10, source.get("retry_limit", default_retry))
         self.count = self._integer(1, 100, source.get("count", 1))
         self.duration = self._integer(1, 60000, source.get("duration_ms", 300))
+        self.failure = QComboBox()
+        self.failure.addItem("Stop the run", "stop")
+        self.failure.addItem("Continue", "continue")
+        self.failure.setCurrentIndex(
+            max(0, self.failure.findData(source.get("on_failure")))
+        )
         self._row("retry", "Detection retry limit", self.retry)
         self._row("count", "Loop count", self.count)
+        self._row("failure", "If the image never appears", self.failure)
         self._row("duration", "Swipe duration (milliseconds)", self.duration)
         self.coords = {}
         for key, label in (
@@ -231,7 +240,7 @@ class StepEditor(QDialog):
     def _usual_timeout(self) -> float:
         """The time to show when the step does not say how long it waits."""
         action = self.action.currentText()
-        if action != "condition":
+        if action not in CHECKS:
             return self.default_timeout
         saved = self.original and self.original.get("action") == action
         return 0 if saved else CONDITION_WAIT  # a saved one without it checks once
@@ -244,8 +253,8 @@ class StepEditor(QDialog):
         return self.default_timeout
 
     def _limit_timeout(self) -> None:
-        condition = self.action.currentText() == "condition"
-        self.timeout.setMinimum(0 if condition else 0.000001)
+        can_check_once = self.action.currentText() in CHECKS
+        self.timeout.setMinimum(0 if can_check_once else 0.000001)
 
     def _action_changed(self, action: str) -> None:
         self._limit_timeout()
@@ -256,6 +265,9 @@ class StepEditor(QDialog):
                 original["timeout"] if same else self._usual_timeout()
             )
             self._dirty_numbers.discard("timeout")
+        if "count" not in self._dirty_numbers and "count" not in (self.original or {}):
+            self.count.setValue(3 if action == "retry" else 1)
+            self._dirty_numbers.discard("count")
         self._update_visibility()
 
     def _reference(self, combo) -> str:
@@ -333,14 +345,24 @@ class StepEditor(QDialog):
                 "otherwise",
             },
             "loop": {"count", "loop_steps"},
+            "retry": {
+                "template",
+                "threshold",
+                "roi",
+                "timeout",
+                "count",
+                "failure",
+                "loop_steps",
+            },
             "run_workflow": {"workflow"},
             "stop": set(),
         }[action]
         self.rows["timeout"][0].setText(
             "Wait up to (seconds, 0 checks once)"
-            if action == "condition"
+            if action in CHECKS
             else "Timeout (seconds)"
         )
+        self.rows["count"][0].setText("Tries" if action == "retry" else "Loop count")
         for key, (label, widget) in self.rows.items():
             label.setVisible(key in keys)
             widget.setVisible(key in keys)
@@ -387,7 +409,7 @@ class StepEditor(QDialog):
             "name": self.name.text(),
             "action": action,
         }
-        if action in ("detect", "wait_for", "condition", "tap_template"):
+        if action in ("detect", "wait_for", "condition", "retry", "tap_template"):
             data.update(
                 template=self._reference(self.template),
                 threshold=self._number("threshold", self.threshold),
@@ -432,7 +454,12 @@ class StepEditor(QDialog):
                 then=deepcopy(self.branches["then"]),
                 otherwise=deepcopy(self.branches["otherwise"]),
             )
-        if action == "loop":
+        if action == "retry":
+            data.update(
+                timeout=self._number("timeout", self.timeout),
+                on_failure=self.failure.currentData(),
+            )
+        if action in ("loop", "retry"):
             data.update(
                 count=self._number("count", self.count),
                 steps=deepcopy(self.branches["steps"]),

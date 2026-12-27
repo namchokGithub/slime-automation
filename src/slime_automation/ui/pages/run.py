@@ -16,7 +16,7 @@ from slime_automation.engine.flow_builder import (
     from_workflow,
     step_owners,
 )
-from slime_automation.engine.models import Condition, Loop, Workflow
+from slime_automation.engine.models import Condition, Loop, Retry, Workflow
 from slime_automation.engine.runner import StepProgress
 from slime_automation.storage.bundles import BundleError
 from slime_automation.storage.workflows import WorkflowEntry, WorkflowStoreError
@@ -290,6 +290,8 @@ class RunPage(QWidget):
         for step, number in progress.within:
             if isinstance(step, Loop):
                 parts.append(f"Round {number} of {step.count}")
+            elif isinstance(step, Retry):
+                parts.append(f"Try {number} of {step.count}")
             elif isinstance(step, Condition):
                 parts.append("Then" if number else "Else")
             else:

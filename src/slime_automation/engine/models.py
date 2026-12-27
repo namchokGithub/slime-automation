@@ -16,7 +16,7 @@ Coordinate = Annotated[int, Field(ge=0, le=100000)]
 Pixels = Annotated[int, Field(ge=1, le=100000)]
 
 
-# How long a new condition waits for its image before it takes the Else branch.
+# How long a new condition or retry waits for its image.
 CONDITION_WAIT = 5.0
 
 # Android key names that a step can press, with the text to show for each one.
@@ -166,6 +166,30 @@ class Loop(Step):
     steps: list[WorkflowStep] = Field(min_length=1, max_length=100)
 
 
+class Retry(Step):
+    """Run steps again until an image appears, up to `count` times."""
+
+    action: Literal["retry"]
+    template: Identifier
+    roi: list[Coordinate] | None = Field(default=None, min_length=4, max_length=4)
+    threshold: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
+    timeout: float = Field(
+        default=0,
+        ge=0,
+        le=3600,
+        allow_inf_nan=False,
+        description=(
+            "Seconds to wait for the image after each try; 0 checks the screen once."
+        ),
+    )
+    count: int = Field(ge=1, le=100, description="The most tries.")
+    steps: list[WorkflowStep] = Field(min_length=1, max_length=100)
+    on_failure: Literal["stop", "continue"] = Field(
+        default="stop",
+        description="What the run does when the image never appears.",
+    )
+
+
 class RunWorkflow(Step):
     action: Literal["run_workflow"]
     workflow: Identifier
@@ -186,6 +210,7 @@ WorkflowStep = Annotated[
     | Detect
     | Condition
     | Loop
+    | Retry
     | RunWorkflow
     | Stop,
     Field(discriminator="action"),
@@ -215,7 +240,7 @@ class Workflow(BaseModel):
                 if step.id in seen:
                     raise ValueError(f"Duplicate step id: {step.id}")
                 seen.add(step.id)
-                if isinstance(step, Loop):
+                if isinstance(step, (Loop, Retry)):
                     check(step.steps)
                 elif isinstance(step, Condition):
                     check(step.then)
@@ -227,4 +252,5 @@ class Workflow(BaseModel):
 
 Condition.model_rebuild()
 Loop.model_rebuild()
+Retry.model_rebuild()
 Workflow.model_rebuild()

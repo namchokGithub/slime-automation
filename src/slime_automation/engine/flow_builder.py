@@ -17,6 +17,7 @@ from slime_automation.engine.models import (
     Condition,
     Loop,
     PressKey,
+    Retry,
     RunWorkflow,
     Tap,
     TapCenter,
@@ -44,14 +45,15 @@ StepKind = Literal[
     "wait_image",
     "condition",
     "repeat",
+    "retry",
     "run_flow",
 ]
-IMAGE_KINDS = ("tap_image", "tap_point", "wait_image", "condition")
+IMAGE_KINDS = ("tap_image", "tap_point", "wait_image", "condition", "retry")
 # Kinds that send input without checking the screen first.
 UNCHECKED_KINDS = ("tap_center", "press_key")
 
 _TEMPLATE_KEYS = ("template", "expected_state", "expected_next")
-_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond|loop|flow|center|key)$")
+_GROUP_ID = re.compile(r"^s(\d{2})_(wait|tap|delay|cond|loop|retry|flow|center|key)$")
 
 
 @dataclass
@@ -75,9 +77,12 @@ class VisualStep:
     workflow: str = ""
     key: str = "BACK"
     enabled: bool = True
-    # For a condition, which takes the Else branch at the end of this time, and for a
-    # nested tap. A main tap has a `wait_for` step before it instead.
+    # For a condition, which takes the Else branch at the end of this time, for a
+    # retry, which then tries again, and for a nested tap. A main tap has a `wait_for` step before it instead.
     wait_limit: float = 0.0
+
+    # Only for a retry: whether the run goes on when the image never appears.
+    go_on: bool = False
 
     @property
     def nested(self) -> list[dict]:
@@ -136,6 +141,8 @@ def describe_step(
     elif action == "loop":
         count = len(step.get("steps") or [])
         detail = f"Repeat {step.get('count')} × {count} step(s)"
+    elif action == "retry":
+        detail = f"Retry until {image} (max {step.get('count')})"
     elif action == "run_workflow":
         workflow = step.get("workflow")
         detail = f"Run {(flows or {}).get(workflow, workflow) or 'a flow'}"
@@ -177,7 +184,7 @@ def step_templates(flow_id: str, step: VisualStep) -> dict[Role, str]:
         names["target"] = template_name(flow_id, step.number, "target")
         if step.has_check:
             names["check"] = template_name(flow_id, step.number, "check")
-    elif step.kind in ("tap_point", "wait_image", "condition"):
+    elif step.kind in ("tap_point", "wait_image", "condition", "retry"):
         names["check"] = template_name(flow_id, step.number, "check")
     if step.kind in ("tap_image", "tap_point") and step.has_next:
         names["next"] = template_name(flow_id, step.number, "next")
@@ -338,10 +345,12 @@ def move_in_draft(draft: FlowDraft, button: ButtonArea, rect: Rect, size: Size) 
 BRANCHES = {
     "condition": {"then": "Then", "otherwise": "Else"},
     "loop": {"steps": "Steps"},
+    "retry": {"steps": "Steps"},
 }
 VISUAL_BRANCHES = {
     "condition": {"then_steps": "Then", "else_steps": "Else"},
     "repeat": {"repeat_steps": "Steps"},
+    "retry": {"repeat_steps": "Steps"},
 }
 # Where a nested step is: names of branches and positions in them, by turns.
 BranchPath = tuple[str | int, ...]
@@ -392,6 +401,7 @@ NESTED_ACTIONS: dict[StepKind, str] = {
     "wait": "wait",
     "condition": "condition",
     "repeat": "loop",
+    "retry": "retry",
     "run_flow": "run_workflow",
 }
 _NESTED_KINDS = {action: kind for kind, action in NESTED_ACTIONS.items()}
@@ -419,6 +429,9 @@ def nested_visual(data: dict) -> VisualStep | None:
         step.wait_limit = data.get("timeout", 0.0)
         step.then_steps = data.get("then", [])
         step.else_steps = data.get("otherwise", [])
+    elif kind == "retry":
+        step.wait_limit = data.get("timeout", 0.0)
+        step.go_on = data.get("on_failure") == "continue"
     else:
         step.timeout = data.get("timeout", 30.0)
     if kind in ("tap_image", "tap_point"):
@@ -437,7 +450,7 @@ def nested_visual(data: dict) -> VisualStep | None:
         step.seconds = data["seconds"]
     elif kind == "press_key":
         step.key = data["key"]
-    elif kind == "repeat":
+    elif kind in ("repeat", "retry"):
         step.count = data["count"]
         step.repeat_steps = data.get("steps", [])
     elif kind == "run_flow":
@@ -466,7 +479,7 @@ def nested_data(step: VisualStep, old: dict) -> dict:
             data[key] = value
 
     put("name", step.label, "")
-    if step.kind in ("tap_image", "wait_image", "condition"):
+    if step.kind in ("tap_image", "wait_image", "condition", "retry"):
         role = "target" if step.kind == "tap_image" else "check"
         choose("template", step.refs.get(role))
         put("threshold", step.threshold, 0.8)
@@ -494,8 +507,11 @@ def nested_data(step: VisualStep, old: dict) -> dict:
         data["seconds"] = step.seconds
     elif step.kind == "press_key":
         data["key"] = step.key
-    elif step.kind == "repeat":
+    elif step.kind in ("repeat", "retry"):
         data["count"], data["steps"] = step.count, step.repeat_steps
+        if step.kind == "retry":
+            put("timeout", step.wait_limit, 0.0)
+            put("on_failure", "continue" if step.go_on else "stop", "stop")
     elif step.kind == "run_flow":
         choose("workflow", step.workflow or None)
     return data
@@ -566,6 +582,26 @@ def _enabled_step_data(flow_id: str, step: VisualStep) -> list[dict]:
         if label:
             loop["name"] = label
         return [loop]
+    if step.kind == "retry":
+        if not SCREEN_THRESHOLD <= step.threshold <= 1:
+            raise ValueError("Threshold must be between 0.80 and 1.00.")
+        if not step.repeat_steps:
+            raise ValueError("Add at least one step to try.")
+        retry: dict = {
+            "id": f"{prefix}_retry",
+            "action": "retry",
+            "template": step_templates(flow_id, step)["check"],
+            "threshold": float(step.threshold),
+            "timeout": float(step.wait_limit),
+            "count": int(step.count),
+            "steps": list(step.repeat_steps),
+            "on_failure": "continue" if step.go_on else "stop",
+        }
+        if step.roi:
+            retry["roi"] = list(step.roi)
+        if label:
+            retry["name"] = label
+        return [retry]
     if step.kind == "condition":
         if not SCREEN_THRESHOLD <= step.threshold <= 1:
             raise ValueError("Threshold must be between 0.80 and 1.00.")
@@ -856,6 +892,24 @@ def from_workflow(workflow: Workflow) -> FlowDraft:
                 label=step.name,
                 then_steps=[s.model_dump(mode="json") for s in step.then],
                 else_steps=[s.model_dump(mode="json") for s in step.otherwise],
+                refs=_refs(workflow.id, int(match.group(1)), check=step.template),
+                roi=_roi(step),
+            )
+        elif (
+            match
+            and match.group(2) == "retry"
+            and isinstance(step, Retry)
+            and SCREEN_THRESHOLD <= step.threshold <= 1
+        ):
+            parsed = VisualStep(
+                number=int(match.group(1)),
+                kind="retry",
+                threshold=step.threshold,
+                wait_limit=step.timeout,
+                count=step.count,
+                go_on=step.on_failure == "continue",
+                repeat_steps=[s.model_dump(mode="json") for s in step.steps],
+                label=step.name,
                 refs=_refs(workflow.id, int(match.group(1)), check=step.template),
                 roi=_roi(step),
             )

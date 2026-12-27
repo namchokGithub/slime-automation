@@ -72,6 +72,7 @@
                 "detect": "#/$defs/Detect",
                 "loop": "#/$defs/Loop",
                 "press_key": "#/$defs/PressKey",
+                "retry": "#/$defs/Retry",
                 "run_workflow": "#/$defs/RunWorkflow",
                 "stop": "#/$defs/Stop",
                 "swipe": "#/$defs/Swipe",
@@ -113,6 +114,9 @@
               },
               {
                 "$ref": "#/$defs/Loop"
+              },
+              {
+                "$ref": "#/$defs/Retry"
               },
               {
                 "$ref": "#/$defs/RunWorkflow"
@@ -134,6 +138,7 @@
                 "detect": "#/$defs/Detect",
                 "loop": "#/$defs/Loop",
                 "press_key": "#/$defs/PressKey",
+                "retry": "#/$defs/Retry",
                 "run_workflow": "#/$defs/RunWorkflow",
                 "stop": "#/$defs/Stop",
                 "swipe": "#/$defs/Swipe",
@@ -175,6 +180,9 @@
               },
               {
                 "$ref": "#/$defs/Loop"
+              },
+              {
+                "$ref": "#/$defs/Retry"
               },
               {
                 "$ref": "#/$defs/RunWorkflow"
@@ -301,6 +309,7 @@
                 "detect": "#/$defs/Detect",
                 "loop": "#/$defs/Loop",
                 "press_key": "#/$defs/PressKey",
+                "retry": "#/$defs/Retry",
                 "run_workflow": "#/$defs/RunWorkflow",
                 "stop": "#/$defs/Stop",
                 "swipe": "#/$defs/Swipe",
@@ -342,6 +351,9 @@
               },
               {
                 "$ref": "#/$defs/Loop"
+              },
+              {
+                "$ref": "#/$defs/Retry"
               },
               {
                 "$ref": "#/$defs/RunWorkflow"
@@ -449,6 +461,166 @@
         "key"
       ],
       "title": "PressKey",
+      "type": "object"
+    },
+    "Retry": {
+      "additionalProperties": false,
+      "description": "Run steps again until an image appears, up to `count` times.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether a run does this step.",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "action": {
+          "const": "retry",
+          "title": "Action",
+          "type": "string"
+        },
+        "template": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Template",
+          "type": "string"
+        },
+        "roi": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roi"
+        },
+        "threshold": {
+          "default": 0.8,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "timeout": {
+          "default": 0,
+          "description": "Seconds to wait for the image after each try; 0 checks the screen once.",
+          "maximum": 3600,
+          "minimum": 0,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "count": {
+          "description": "The most tries.",
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "steps": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "condition": "#/$defs/Condition",
+                "detect": "#/$defs/Detect",
+                "loop": "#/$defs/Loop",
+                "press_key": "#/$defs/PressKey",
+                "retry": "#/$defs/Retry",
+                "run_workflow": "#/$defs/RunWorkflow",
+                "stop": "#/$defs/Stop",
+                "swipe": "#/$defs/Swipe",
+                "tap": "#/$defs/Tap",
+                "tap_center": "#/$defs/TapCenter",
+                "tap_template": "#/$defs/TapTemplate",
+                "wait": "#/$defs/Wait",
+                "wait_for": "#/$defs/WaitFor"
+              },
+              "propertyName": "action"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Tap"
+              },
+              {
+                "$ref": "#/$defs/TapTemplate"
+              },
+              {
+                "$ref": "#/$defs/Swipe"
+              },
+              {
+                "$ref": "#/$defs/TapCenter"
+              },
+              {
+                "$ref": "#/$defs/PressKey"
+              },
+              {
+                "$ref": "#/$defs/Wait"
+              },
+              {
+                "$ref": "#/$defs/WaitFor"
+              },
+              {
+                "$ref": "#/$defs/Detect"
+              },
+              {
+                "$ref": "#/$defs/Condition"
+              },
+              {
+                "$ref": "#/$defs/Loop"
+              },
+              {
+                "$ref": "#/$defs/Retry"
+              },
+              {
+                "$ref": "#/$defs/RunWorkflow"
+              },
+              {
+                "$ref": "#/$defs/Stop"
+              }
+            ]
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "on_failure": {
+          "default": "stop",
+          "description": "What the run does when the image never appears.",
+          "enum": [
+            "stop",
+            "continue"
+          ],
+          "title": "On Failure",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "template",
+        "count",
+        "steps"
+      ],
+      "title": "Retry",
       "type": "object"
     },
     "RunWorkflow": {
@@ -972,6 +1144,7 @@
             "detect": "#/$defs/Detect",
             "loop": "#/$defs/Loop",
             "press_key": "#/$defs/PressKey",
+            "retry": "#/$defs/Retry",
             "run_workflow": "#/$defs/RunWorkflow",
             "stop": "#/$defs/Stop",
             "swipe": "#/$defs/Swipe",
@@ -1013,6 +1186,9 @@
           },
           {
             "$ref": "#/$defs/Loop"
+          },
+          {
+            "$ref": "#/$defs/Retry"
           },
           {
             "$ref": "#/$defs/RunWorkflow"

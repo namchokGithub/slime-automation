@@ -7,6 +7,7 @@ from slime_automation.engine.models import (
     Condition,
     Detect,
     Loop,
+    Retry,
     RunWorkflow,
     Swipe,
     Tap,
@@ -36,7 +37,7 @@ def prepare_dry_run(
             for step in steps:
                 if not step.enabled:
                     continue
-                if isinstance(step, (Detect, WaitFor, Condition, TapTemplate)):
+                if isinstance(step, (Detect, WaitFor, Condition, Retry, TapTemplate)):
                     names.add(step.template)
                 if isinstance(step, (Tap, TapTemplate, Swipe)):
                     names.add(step.expected_state)
@@ -45,7 +46,7 @@ def prepare_dry_run(
                 if isinstance(step, Condition):
                     walk(step.then)
                     walk(step.otherwise)
-                elif isinstance(step, Loop):
+                elif isinstance(step, (Loop, Retry)):
                     walk(step.steps)
                 elif isinstance(step, RunWorkflow):
                     child = workflows.get(step.workflow)

@@ -13,6 +13,7 @@ from slime_automation.engine.models import (
     Detect,
     Loop,
     PressKey,
+    Retry,
     RunWorkflow,
     Stop,
     Swipe,
@@ -25,9 +26,19 @@ from slime_automation.engine.models import (
     WorkflowStep,
 )
 
+logger = logging.getLogger("slime_automation.engine")
+
 
 class WorkflowError(RuntimeError):
     """Workflow stopped because a safety condition or step failed."""
+
+
+class WorkflowTimeout(WorkflowError):
+    """A time limit ended: of the run, a called workflow, or one step."""
+
+
+class ImageNotFound(WorkflowError):
+    """A step did not find its image. Only a retry goes on after this."""
 
 
 class WorkflowStopped(WorkflowError):
@@ -52,8 +63,8 @@ class StepProgress:
 
     `index` is the position in the main workflow's steps. `step` is the engine step
     that started, which may be nested. `within` lists the steps around it, outermost
-    first, each with a number: the round of a loop, 1 or 0 for a condition's Then or
-    Else, and 0 for a called workflow. A condition is reported again, inside itself,
+    first, each with a number: the round of a loop or a retry, 1 or 0 for a
+    condition's Then or Else, and 0 for a called workflow. A condition is reported again, inside itself,
     once its branch is known.
     """
 
@@ -128,12 +139,12 @@ class WorkflowRunner:
             while self.paused and not self.stopped:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise WorkflowError("Workflow timed out while paused.")
+                    raise WorkflowTimeout("Workflow timed out while paused.")
                 self.control.wait(min(self.poll_interval, remaining))
             if self.stopped:
                 raise WorkflowStopped("Workflow stopped by user.")
         if time.monotonic() >= deadline:
-            raise WorkflowError("Workflow timed out.")
+            raise WorkflowTimeout("Workflow timed out.")
         if not self.device.is_connected(serial):
             raise WorkflowError("Device disconnected.")
 
@@ -163,7 +174,7 @@ class WorkflowRunner:
                     if child is None or child.id != step.workflow:
                         raise WorkflowError(f"Workflow not found: {step.workflow}")
                     reachable.update(self._resolve(child, active))
-                elif isinstance(step, Loop):
+                elif isinstance(step, (Loop, Retry)):
                     walk(step.steps)
                 elif isinstance(step, Condition):
                     walk(step.then)
@@ -249,7 +260,7 @@ class WorkflowRunner:
                         try:
                             self.last_diagnostic = capture(serial)
                         except Exception:  # noqa: BLE001 - retain the original failure
-                            logging.getLogger("slime_automation.engine").warning(
+                            logger.warning(
                                 "Could not capture workflow diagnostic screenshot."
                             )
                     raise
@@ -284,6 +295,62 @@ class WorkflowRunner:
             if match is not None:
                 return match
             self._wait(self.poll_interval, serial, deadline)
+
+    @staticmethod
+    def _raise_missed(exc: WorkflowError, deadline: float) -> None:
+        """Raise the error of a wait, as a missed image if only its own time ended."""
+        if isinstance(exc, WorkflowTimeout) and time.monotonic() < deadline:
+            raise ImageNotFound(str(exc)) from exc
+        raise exc
+
+    def _look_for(
+        self, step: Condition | Retry, serial: str, deadline: float
+    ) -> tuple[int, int] | None:
+        """Look for the image of a step until its own time ends."""
+        give_up = time.monotonic() + step.timeout
+        while True:
+            match = self._detect(
+                serial, step.template, step.threshold, deadline, step.roi
+            )
+            remaining = give_up - time.monotonic()
+            if match is not None or remaining <= 0:
+                return match
+            # The last wait is shorter, so there is a check at the limit.
+            self._wait(min(self.poll_interval, remaining), serial, deadline)
+
+    def _retry(
+        self, step: Retry, serial: str, deadline: float, limit: int, within
+    ) -> None:
+        """Run the steps of a retry until its image appears."""
+
+        def appeared(match) -> bool:
+            status = "not_found" if match is None else "found"
+            self._report_detection(step, step.template, step.threshold, status, match)
+            return match is not None
+
+        if appeared(
+            self._detect(serial, step.template, step.threshold, deadline, step.roi)
+        ):
+            return
+        problem = ""
+        for number in range(1, step.count + 1):
+            around = (*within, (step, number))
+            try:
+                self._execute(step.steps, serial, False, deadline, limit, around)
+                problem = ""
+            except ImageNotFound as exc:
+                problem = f" Last problem: {exc}"
+                logger.info(
+                    "Try %d of %d of step %s: %s", number, step.count, step.id, exc
+                )
+            self._report_progress(step, around)
+            if appeared(self._look_for(step, serial, deadline)):
+                return
+        if step.on_failure == "stop":
+            tries = "1 try" if step.count == 1 else f"{step.count} tries"
+            raise ImageNotFound(
+                f"{step.template} did not appear after {tries}.{problem}"
+            )
 
     def _report_detection(
         self,
@@ -374,7 +441,7 @@ class WorkflowRunner:
                         break
                     except WorkflowStopped:
                         raise
-                    except WorkflowError:
+                    except WorkflowError as exc:
                         if (
                             time.monotonic() < attempt_deadline
                             or time.monotonic() >= deadline
@@ -384,7 +451,7 @@ class WorkflowRunner:
                                 self._report_detection(
                                     step, step.template, step.threshold, "not_confirmed"
                                 )
-                            raise
+                            self._raise_missed(exc, deadline)
             elif isinstance(step, Detect):
                 match = self._detect(
                     serial, step.template, step.threshold, deadline, step.roi
@@ -397,18 +464,9 @@ class WorkflowRunner:
                     match,
                 )
                 if match is None:
-                    raise WorkflowError(f"Template not detected: {step.template}")
+                    raise ImageNotFound(f"Template not detected: {step.template}")
             elif isinstance(step, Condition):
-                give_up = time.monotonic() + step.timeout
-                while True:
-                    match = self._detect(
-                        serial, step.template, step.threshold, deadline, step.roi
-                    )
-                    remaining = give_up - time.monotonic()
-                    if match is not None or remaining <= 0:
-                        break
-                    # The last wait is shorter, so there is a check at the limit.
-                    self._wait(min(self.poll_interval, remaining), serial, deadline)
+                match = self._look_for(step, serial, deadline)
                 found = match is not None
                 self._report_detection(
                     step,
@@ -437,6 +495,15 @@ class WorkflowRunner:
                         limit,
                         (*within, (step, number)),
                     )
+            elif isinstance(step, Retry):
+                if dry_run:  # nothing is tapped, so the image cannot appear
+                    self._report_detection(
+                        step, step.template, step.threshold, "skipped"
+                    )
+                    around = (*within, (step, 1))
+                    self._execute(step.steps, serial, True, deadline, limit, around)
+                else:
+                    self._retry(step, serial, deadline, limit, within)
             elif isinstance(step, RunWorkflow):
                 child = self.workflows[step.workflow]
                 self._execute(
@@ -517,7 +584,7 @@ class WorkflowRunner:
                             role="required screen",
                         )
                         if state is None:
-                            raise WorkflowError(
+                            raise ImageNotFound(
                                 f"Unexpected screen: {step.expected_state} not detected."
                             )
                         if isinstance(step, TapTemplate) and target is None:
@@ -528,7 +595,7 @@ class WorkflowRunner:
                                 "not_found",
                                 role="tap target",
                             )
-                            raise WorkflowError(
+                            raise ImageNotFound(
                                 f"Template not detected: {step.template}"
                             )
                         if isinstance(step, TapTemplate):
@@ -563,7 +630,7 @@ class WorkflowRunner:
                         )
                     except WorkflowStopped:
                         raise
-                    except WorkflowError:
+                    except WorkflowError as exc:
                         if time.monotonic() >= next_deadline:
                             self._report_detection(
                                 step,
@@ -572,7 +639,7 @@ class WorkflowRunner:
                                 "not_confirmed",
                                 role="expected next screen",
                             )
-                        raise
+                        self._raise_missed(exc, deadline)
                     self._report_detection(
                         step,
                         step.expected_next,

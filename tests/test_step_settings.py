@@ -54,6 +54,7 @@ def test_action_list_shows_only_the_fields_it_needs(page):  # noqa: F811
         "Wait": (False, True, False, False, False, False, False),
         "Condition": (True, False, True, True, False, False, False),
         "Repeat": (False, False, False, False, False, True, False),
+        "Retry": (True, False, False, True, False, True, False),
         "Run Flow": (False, False, False, False, True, False, False),
     }
 

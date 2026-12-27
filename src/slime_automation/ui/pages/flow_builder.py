@@ -193,9 +193,11 @@ ACTIONS = {
     "wait": "Wait",
     "condition": "Condition",
     "repeat": "Repeat",
+    "retry": "Retry",
     "run_flow": "Run Flow",
 }
 TAP_KINDS = ("tap_image", "tap_point")
+REPEAT_KINDS = ("repeat", "retry")  # their steps are in `repeat_steps`
 MAX_UNDO = 100
 MAX_TIME, MAX_RUN_STEPS = 3600.0, 10000  # the most that a workflow file allows
 INPUT_ACTIONS = ("tap", "tap_template", "swipe", "tap_center", "press_key")
@@ -423,6 +425,17 @@ class FlowBuilderPage(QWidget):
         inner.setContentsMargins(14, 12, 14, 12)
         inner.setSpacing(8)
         return card, inner
+
+    @staticmethod
+    def _wait_field() -> QDoubleSpinBox:
+        """A time to look for an image, where 0 looks at the screen once."""
+        field = QDoubleSpinBox()
+        field.setLocale(QLocale.c())
+        field.setRange(0, 3600)
+        field.setDecimals(1)
+        field.setSuffix(" s")
+        field.setSpecialValueText("Check once")
+        return field
 
     @staticmethod
     def _section(text: str) -> QLabel:
@@ -800,12 +813,7 @@ class FlowBuilderPage(QWidget):
         self.edit_then_button.clicked.connect(lambda: self._edit_branch("then_steps"))
         self.edit_else_button = QPushButton("Else: 0 step(s) · Edit")
         self.edit_else_button.clicked.connect(lambda: self._edit_branch("else_steps"))
-        self.condition_wait = QDoubleSpinBox()
-        self.condition_wait.setLocale(QLocale.c())
-        self.condition_wait.setRange(0, 3600)
-        self.condition_wait.setDecimals(1)
-        self.condition_wait.setSuffix(" s")
-        self.condition_wait.setSpecialValueText("Check once")
+        self.condition_wait = self._wait_field()
         condition_wait_label = QLabel("Wait up to")
         condition_wait_label.setBuddy(self.condition_wait)
         condition_wait_hint = QLabel(
@@ -828,15 +836,44 @@ class FlowBuilderPage(QWidget):
         repeat_layout = QVBoxLayout(self.repeat_box)
         repeat_layout.setContentsMargins(0, 0, 0, 0)
         repeat_layout.setSpacing(8)
-        repeat_label = QLabel("Number of times")
+        self.count_label = QLabel("Number of times")
         self.repeat_count = QSpinBox()
         self.repeat_count.setLocale(QLocale.c())
         self.repeat_count.setRange(1, 100)
         self.repeat_count.setValue(2)
-        repeat_label.setBuddy(self.repeat_count)
+        self.count_label.setBuddy(self.repeat_count)
+        self.retry_wait = self._wait_field()
+        self.retry_failure = QComboBox()
+        self.retry_failure.addItem("Stop the run", False)
+        self.retry_failure.addItem("Continue", True)
+        self.retry_failure.setItemData(
+            1, "Go on with the step after this one", Qt.ItemDataRole.ToolTipRole
+        )
+        wait_label = QLabel("Wait up to")
+        wait_label.setBuddy(self.retry_wait)
+        failure_label = QLabel("If it never appears")
+        failure_label.setBuddy(self.retry_failure)
+        retry_hint = QLabel(
+            "The steps run again until the image appears. A step inside that does not "
+            "find its image only ends that try."
+        )
+        retry_hint.setObjectName("hint")
+        retry_hint.setWordWrap(True)
+        self.retry_fields = (
+            wait_label,
+            self.retry_wait,
+            failure_label,
+            self.retry_failure,
+            retry_hint,
+        )
         self.repeat_button = QPushButton("Steps: 0 step(s) · Edit")
         self.repeat_button.clicked.connect(lambda: self._edit_branch("repeat_steps"))
-        for widget in (repeat_label, self.repeat_count, self.repeat_button):
+        for widget in (
+            self.count_label,
+            self.repeat_count,
+            *self.retry_fields,
+            self.repeat_button,
+        ):
             repeat_layout.addWidget(widget)
         self.step_timeout = QDoubleSpinBox()
         self.step_timeout.setLocale(QLocale.c())
@@ -848,12 +885,7 @@ class FlowBuilderPage(QWidget):
         self.threshold.setRange(0.8, 1.0)
         self.threshold.setSingleStep(0.01)
         self.threshold.setValue(0.8)
-        self.tap_wait = QDoubleSpinBox()
-        self.tap_wait.setLocale(QLocale.c())
-        self.tap_wait.setRange(0, 3600)
-        self.tap_wait.setDecimals(1)
-        self.tap_wait.setSuffix(" s")
-        self.tap_wait.setSpecialValueText("Check once")
+        self.tap_wait = self._wait_field()
         for spin in (self.tap_wait, self.step_timeout, self.threshold):
             spin.setMinimumWidth(110)
         self.problem_label = QLabel()
@@ -1062,6 +1094,8 @@ class FlowBuilderPage(QWidget):
             self.edit_else_button,
             self.flow_choice,
             self.repeat_count,
+            self.retry_wait,
+            self.retry_failure,
             self.condition_wait,
             self.tap_wait,
             self.repeat_button,
@@ -2473,8 +2507,11 @@ class FlowBuilderPage(QWidget):
             setting("threshold", lambda value: round(value, 2))
         )
         self.repeat_count.valueChanged.connect(setting("count"))
-        for field in (self.condition_wait, self.tap_wait):
+        for field in (self.condition_wait, self.retry_wait, self.tap_wait):
             field.valueChanged.connect(setting("wait_limit"))
+        self.retry_failure.currentIndexChanged.connect(
+            setting("go_on", self.retry_failure.itemData)
+        )
         self.key_choice.currentIndexChanged.connect(
             setting("key", self.key_choice.itemData)
         )
@@ -2492,6 +2529,8 @@ class FlowBuilderPage(QWidget):
             self.key_choice,
             self.flow_choice,
             self.repeat_count,
+            self.retry_wait,
+            self.retry_failure,
             self.condition_wait,
             self.tap_wait,
             self.step_timeout,
@@ -2590,6 +2629,8 @@ class FlowBuilderPage(QWidget):
             self.repeat_count.setValue(step.count)
             self.step_timeout.setValue(step.timeout)
             self.condition_wait.setValue(step.wait_limit)
+            self.retry_wait.setValue(step.wait_limit)
+            self.retry_failure.setCurrentIndex(int(step.go_on))
             self.tap_wait.setValue(step.wait_limit)
             self.threshold.setValue(step.threshold)
             self.check_other.setChecked(self._checks_other(step, self._step_images()))
@@ -2628,10 +2669,12 @@ class FlowBuilderPage(QWidget):
         taps, has_image = kind in TAP_KINDS, kind in IMAGE_KINDS
         # A nested tap has one time for its target and one for the next screen.
         nested_tap = taps and self._is_nested()
-        shows_timeout = kind != "condition" and (not nested_tap or step.has_next)
+        shows_timeout = kind not in ("condition", "retry") and (not nested_tap or step.has_next)
         self.step_timeout_label.setText(
             "Next screen" if nested_tap else "Wait up to"
         )
+        self.target_label.setText("Until" if kind == "retry" else "Target")
+        self.count_label.setText("Tries" if kind == "retry" else "Number of times")
         for widgets, shown in (
             ((self.key_label, self.key_choice), kind == "press_key"),
             ((self.no_check_hint,), kind in UNCHECKED_KINDS),
@@ -2647,7 +2690,8 @@ class FlowBuilderPage(QWidget):
                 (self.own_area_label, self.role_buttons[ROLE_TARGET]),
                 not self._is_nested(),
             ),
-            ((self.repeat_box,), kind == "repeat"),
+            ((self.repeat_box,), kind in REPEAT_KINDS),
+            (self.retry_fields, kind == "retry"),
             ((self.wait_label, self.wait_seconds), kind == "wait"),
             ((self.flow_label, self.flow_choice), kind == "run_flow"),
             (
@@ -2887,7 +2931,7 @@ class FlowBuilderPage(QWidget):
         step = VisualStep(
             number=0,
             kind=kind,
-            count=2,
+            count=self._new_count(kind),
             wait_limit=self._new_wait(kind, nested=True),
         )
 
@@ -2972,9 +3016,13 @@ class FlowBuilderPage(QWidget):
         return len(path) > 1 and isinstance(path[-1], int)
 
     @staticmethod
+    def _new_count(kind: str) -> int:
+        return 3 if kind == "retry" else 2
+
+    @staticmethod
     def _new_wait(kind: str, *, nested: bool) -> float:
         """The `wait_limit` of a step that gets this action."""
-        if kind == "condition":
+        if kind in ("condition", "retry"):
             return CONDITION_WAIT
         return DEFAULT_WAIT if nested and kind in TAP_KINDS else 0.0
 
@@ -2987,6 +3035,10 @@ class FlowBuilderPage(QWidget):
             "wait": [(self.wait_seconds, step.seconds)],
             "condition": [
                 (self.condition_wait, step.wait_limit),
+                (self.threshold, step.threshold),
+            ],
+            "retry": [
+                (self.retry_wait, step.wait_limit),
                 (self.threshold, step.threshold),
             ],
             "wait_image": [
@@ -3089,7 +3141,7 @@ class FlowBuilderPage(QWidget):
             for role, name in names.items()
             if name in records and records[name].rect is not None
         }
-        if step.kind in ("wait_image", "condition"):
+        if step.kind in ("wait_image", "condition", "retry"):
             return {ROLE_TARGET: found["check"]} if "check" in found else {}
         if step.kind == "tap_point" and "check" in found:
             check = found["check"]
@@ -3209,6 +3261,7 @@ class FlowBuilderPage(QWidget):
                     template_name(self.draft.flow_id, step.number, role)
                 )
         both_tap = kind in TAP_KINDS and step.kind in TAP_KINDS
+        both_repeat = kind in REPEAT_KINDS and step.kind in REPEAT_KINDS
         kept = {"next"} | ({"check"} if separate else set())
         step.refs = {r: n for r, n in step.refs.items() if both_tap and r in kept}
         step.kind = kind
@@ -3218,7 +3271,10 @@ class FlowBuilderPage(QWidget):
         step.has_next = both_tap and step.has_next
         if not both_tap:
             step.wait_limit = self._new_wait(kind, nested=self._is_nested())
-        step.then_steps, step.else_steps, step.repeat_steps = [], [], []
+        step.count, step.go_on = self._new_count(kind), False
+        step.then_steps, step.else_steps = [], []
+        if not both_repeat:
+            step.repeat_steps = []
         if kind not in IMAGE_KINDS:
             return
         if target is not None:
@@ -3274,12 +3330,17 @@ class FlowBuilderPage(QWidget):
             return "Choose a flow to run."
         if step.kind == "repeat" and not step.repeat_steps:
             return "Add at least one step to repeat."
+        missing = self._missing_role(step, images, own_only=own_only)
+        if step.kind == "retry":
+            if missing:
+                return "Choose Until: click a Button on the image or draw one."
+            return "" if step.repeat_steps else "Add at least one step to try."
         return {
             "": "",
             ROLE_TARGET: "Choose a Target: click a Button on the image or draw one.",
             "check": "Draw the screen check, or click a Button for it.",
             "next": "Draw the next screen, or click a Button for it.",
-        }[self._missing_role(step, images, own_only=own_only)]
+        }[missing]
 
     def _nested_problem(
         self, data: dict, images: Collection[str], *, own_only: bool = False
@@ -3441,7 +3502,7 @@ class FlowBuilderPage(QWidget):
             step = VisualStep(
                 number=self._new_number(),
                 kind=kind,
-                count=2,
+                count=self._new_count(kind),
                 wait_limit=self._new_wait(kind, nested=False),
             )
         except ValueError as exc:
@@ -3728,6 +3789,9 @@ class FlowBuilderPage(QWidget):
             return f"Run {flows.get(item.workflow, item.workflow) or 'a flow'}"
         if item.kind == "repeat":
             return f"Repeat {item.count} times"
+        if item.kind == "retry":
+            image = labels.get(item.refs.get("check"), "image")
+            return f"Retry until {image} (max {item.count})"
         if item.kind == "tap_center":
             return "Tap the center of the screen"
         if item.kind == "press_key":

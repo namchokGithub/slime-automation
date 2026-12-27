@@ -22,7 +22,7 @@ The repository implements tools for preparing, editing, and observing workflows.
 | Retry observation | Classify available, exhausted, ambiguous, or unknown using one captured frame; no input | `src/slime_automation/engine/retry_observe.py`, `src/slime_automation/engine/retry_state.py` |
 | Retry comparison | Compare two retry templates across screenshots; experimental attempt count through Windows OCR | `src/slime_automation/vision/retry_comparison.py`, `src/slime_automation/vision/retry_count.py` |
 | Screens and Buttons | Saved screenshots with named areas that any flow can use; recognition of new captures, usage lookup, delete protection, and position updates | `src/slime_automation/storage/screens.py`, `src/slime_automation/storage/buttons.py` |
-| Flow Builder | Screenshot normalization, box-to-step conversion, waits, Wait for Image, if/else conditions, repeats, running other flows, reordering, flow save, rename, duplicate, delete, JSON editing, ZIP export and import with images, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/storage/bundles.py`, `src/slime_automation/ui/pages/flow_builder.py` |
+| Flow Builder | Screenshot normalization, box-to-step conversion, waits, Wait for Image, if/else conditions, repeats, retries until an image appears, running other flows, reordering, flow save, rename, duplicate, delete, JSON editing, ZIP export and import with images, live Test step/Run/Stop | `src/slime_automation/engine/flow_builder.py`, `src/slime_automation/storage/flows.py`, `src/slime_automation/storage/bundles.py`, `src/slime_automation/ui/pages/flow_builder.py` |
 | Predator observations | Nine detection-only screen observations with a CLI entry point | `src/slime_automation/engine/observe.py`, `workflows/predator_observe/` |
 
 Supported workflow actions are `tap`, `tap_template`, `swipe`, `tap_center`, `press_key`, `wait`, `wait_for`, `detect`, `condition`, `loop`, `run_workflow`, and `stop`. See [workflows.md](workflows.md) and [predator-observe.md](predator-observe.md) for behavior and limitations.
@@ -70,7 +70,7 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 
 - Flows saved without a recorded `resolution` run unchecked. With multiscale search on, a coordinate step in such a flow can match its screen on a changed device resolution and tap the wrong position.
 - A condition selects the Else branch when its image does not appear within its **Wait up to** time. Conditions saved by older versions have no such time and check the screen once, so a slow transition can select Else.
-- A tap inside Then, Else, or a repeat stops the run when its target does not appear within its **Wait up to** time. Taps saved by older versions have no such time and check the screen once.
+- A tap inside Then, Else, or a repeat stops the run when its target does not appear within its **Wait up to** time, unless a **Retry** step is around it. Taps saved by older versions have no such time and check the screen once.
 
 ## Suggested next sequence
 
