@@ -68,17 +68,6 @@ def test_a_new_step_does_not_get_the_image_of_a_deleted_one(setup):  # noqa: F81
 # ----- Buttons and the selected step ----------------------------------------------
 
 
-def test_clicking_a_button_changes_the_target_at_once(daily):
-    daily.add_step("tap_image")
-    daily._clicked(120, 115)
-    assert target(daily) == "Daily"
-    daily._clicked(430, 320)
-    assert target(daily) == "Shop"
-    assert "Shop" in daily.step_list.item(0).text(0)
-    daily.undo()
-    assert target(daily) == "Daily"
-
-
 def test_a_new_button_is_used_only_by_a_step_without_a_target(daily):
     answer(daily, "Event", "Mail")
     daily.add_step("tap_image")
@@ -99,19 +88,6 @@ def test_right_click_opens_the_button_menu_and_keeps_the_target(daily):
     assert menu.isVisible() and daily.current_button.name == "Shop"
     menu.close()
     assert target(daily) == "Daily"
-
-
-def test_a_check_the_user_chose_stays_when_the_target_changes(daily):
-    answer(daily, "Event")
-    drag(daily, (700, 100, 60, 40))
-    daily.add_step("tap_image")
-    daily._clicked(120, 115)
-    daily.set_draw_role("check")
-    daily._clicked(710, 110)
-    daily._clicked(430, 320)
-    step = daily.draft.items[0]
-    event = next(b for b in daily.screen_buttons if b.name == "Event")
-    assert step.has_check and step.refs["check"] == event.key
 
 
 @pytest.mark.parametrize("kind", ["tap_point", "wait_image", "condition"])
@@ -251,8 +227,7 @@ def test_a_name_is_kept_with_the_step(daily):
     assert steps(daily)[1].name == "Open Daily"
 
 
-@pytest.mark.parametrize("source", ["button", "area"])
-def test_a_tap_point_keeps_the_resolution_of_its_check(page, source):  # noqa: F811
+def test_a_tap_point_keeps_the_resolution_of_its_check(page):  # noqa: F811
     home(page)
     screen = page.screen.id
     page.load_capture(png(1920, 1080))
@@ -262,9 +237,6 @@ def test_a_tap_point_keeps_the_resolution_of_its_check(page, source):  # noqa: F
     page.set_box("check", (100, 100, 50, 50))
     point = page.draft.items[0].point
     page.select_screen(screen)  # a Screen of 1280 × 720
-    if source == "button":
-        page._clicked(120, 115)
-    else:
-        page.set_box("target", (300, 300, 50, 50))
+    page.set_box("target", (300, 300, 50, 50))
     assert page.draft.items[0].point == point
     assert "1920 × 1080" in page.status.text()

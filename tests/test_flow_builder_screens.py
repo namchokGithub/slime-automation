@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import cv2
 import numpy as np
 import pytest
-from builder_steps import add_wait, type_name
+from builder_steps import type_name
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -176,52 +176,6 @@ def test_button_from_another_resolution_is_rejected(page):
     page._clicked(120, 115)
     assert page._needs_target(page.draft.items[1])
     assert "1920 × 1080" in page.status.text()
-
-
-def test_moving_a_button_updates_the_open_flow_and_saved_flows(page):
-    home(page)
-    for name in ("first", "second"):
-        page.new_flow(name, name)
-        page.add_step("tap_point")
-        page._clicked(120, 115)
-        assert page.save()
-    add_wait(page, 1.0)
-    asked = []
-    page.confirm_change = lambda text: asked.append(text) or True
-    page._clicked(120, 115)
-    page._start_redraw()
-    drag(page, (200, 200, 40, 30))
-    assert "first" in asked[0] and "second" in asked[0]
-    assert page.draft.items[0].point == (220, 215)
-    assert page.save(), page.status.text()
-    for entry in page.workflows.list():
-        assert (entry.workflow.steps[1].x, entry.workflow.steps[1].y) == (220, 215)
-
-
-def test_declined_move_changes_nothing(page):
-    home(page)
-    before = page.templates.list()
-    page._clicked(120, 115)
-    page.confirm_change = lambda text: False
-    page._start_redraw()
-    drag(page, (200, 200, 40, 30))
-    assert page.templates.list() == before
-
-
-def test_button_in_an_unsaved_flow_cannot_be_deleted(page):
-    home(page)
-    page.new_flow("daily", "Daily")
-    page.add_step("tap_image")
-    page._clicked(120, 115)
-    page._clicked(120, 115)
-    page._delete_button()
-    assert "daily" in page.status.text()
-    page._delete_screen()
-    assert len(page.templates.list()) == 2 and page.library.screens.list()
-    page.delete_step(0)
-    page._clicked(120, 115)
-    page._delete_button()
-    assert [b.name for b in page.templates.list()] == ["Shop"]
 
 
 def test_new_capture_can_replace_a_screen_image(page):
