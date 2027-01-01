@@ -2,12 +2,14 @@
 
 import json
 import math
+import os
 import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from slime_automation.storage.file_cache import FileCache
 from slime_automation.vision.matching import MatchError, decode_png
 
 _KEY = re.compile(r"btn_[0-9a-f]{12}")
@@ -47,6 +49,7 @@ def describe_refs(text: str, records: Iterable[Template]) -> str:
 class TemplateStore:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
+        self._cache: FileCache[Template] = FileCache()
 
     def _paths(self, identifier: str) -> tuple[Path, Path]:
         try:
@@ -104,12 +107,27 @@ class TemplateStore:
             raise TemplateError("Could not read template metadata.") from exc
 
     def list(self) -> list[Template]:
-        result = []
-        for path in self.directory.glob("*.json"):
-            try:
-                result.append(self._read(path.stem))
-            except TemplateError:
+        try:
+            with os.scandir(self.directory) as found:
+                files = {entry.name: entry for entry in found}
+        except OSError:
+            return []
+        result, paths = [], []
+        for name, entry in files.items():
+            identifier, extension = os.path.splitext(name)
+            if extension != ".json" or f"{identifier}.png" not in files:
                 continue
+            path = self.directory / name
+            try:
+                result.append(
+                    self._cache.get(
+                        path, entry.stat(), lambda i=identifier: self._read(i)
+                    )
+                )
+            except (OSError, TemplateError):
+                continue
+            paths.append(path)
+        self._cache.keep_only(paths)
         return sorted(result, key=lambda t: (t.category.casefold(), t.name.casefold()))
 
     def _write(self, template: Template) -> Template:
@@ -133,6 +151,7 @@ class TemplateStore:
                 encoding="utf-8",
             )
             temporary.replace(metadata)
+            self._cache.forget(metadata)
         finally:
             temporary.unlink(missing_ok=True)
         return template

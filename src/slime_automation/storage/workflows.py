@@ -7,6 +7,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from slime_automation.engine.models import Workflow
+from slime_automation.storage.file_cache import FileCache
 
 
 class WorkflowStoreError(ValueError):
@@ -25,6 +26,7 @@ class WorkflowStore:
     def __init__(self, directory: Path, builtin_directory: Path) -> None:
         self.directory = directory
         self.builtin_directory = builtin_directory
+        self._cache: FileCache[WorkflowEntry] = FileCache()
 
     @staticmethod
     def read(path: Path) -> Workflow:
@@ -43,18 +45,29 @@ class WorkflowStore:
             raise WorkflowStoreError(f"Cannot read workflow: {exc}") from exc
 
     def list(self) -> list[WorkflowEntry]:
-        entries = []
+        """Every workflow file. The entries are shared, so do not change them."""
+        entries, paths = [], []
         for folder, builtin in (
             (self.builtin_directory, True),
             (self.directory, False),
         ):
             for path in sorted(folder.rglob("*.json")):
                 try:
-                    entries.append(
-                        WorkflowEntry(path, self.read(path), builtin=builtin)
+                    entry = self._cache.get(
+                        path,
+                        path.stat(),
+                        lambda p=path, b=builtin: WorkflowEntry(
+                            p, self.read(p), builtin=b
+                        ),
                     )
                 except WorkflowStoreError as exc:
-                    entries.append(WorkflowEntry(path, None, str(exc), builtin))
+                    entry = WorkflowEntry(path, None, str(exc), builtin)
+                except OSError as exc:
+                    error = f"Cannot read workflow: {exc}"
+                    entry = WorkflowEntry(path, None, error, builtin)
+                entries.append(entry)
+                paths.append(path)
+        self._cache.keep_only(paths)
         return entries
 
     def import_file(self, source: Path) -> WorkflowEntry:
@@ -131,6 +144,7 @@ class WorkflowStore:
             )
             self._editable(path, expected)
             temporary.replace(path)
+            self._cache.forget(path)
         except OSError as exc:
             raise WorkflowStoreError(f"Cannot update workflow: {exc}") from exc
         finally:

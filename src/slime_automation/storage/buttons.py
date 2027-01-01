@@ -5,6 +5,7 @@ holds copies of that position, so moving a Button also updates the flows.
 """
 
 import logging
+from collections.abc import Collection
 
 import numpy as np
 from numpy.typing import NDArray
@@ -108,10 +109,15 @@ class ButtonLibrary:
         ]
 
     def _check(
-        self, screen_id: str, name: str, rect: Rect, own_id: str | None = None
+        self,
+        screen_id: str,
+        name: str,
+        rect: Rect,
+        ignore: Collection[str],
+        own_id: str | None = None,
     ) -> None:
         for other in self.buttons(screen_id):
-            if other.id == own_id:
+            if other.id == own_id or other.key in ignore:
                 continue
             if other.name.casefold() == name.strip().casefold():
                 raise TemplateError(f"This Screen already has a Button named '{name}'.")
@@ -121,23 +127,40 @@ class ButtonLibrary:
                     f"This area has the same centre as Button '{other.name}'."
                 )
 
-    def create(self, screen: Screen, name: str, rect: Rect, image: bytes) -> Template:
-        self._check(screen.id, name, rect)
+    # `ignore` has the keys of Buttons that an unsaved flow has deleted.
+
+    def create(
+        self,
+        screen: Screen,
+        name: str,
+        rect: Rect,
+        image: bytes,
+        ignore: Collection[str] = (),
+    ) -> Template:
+        self._check(screen.id, name, rect, ignore)
         return self.templates.create(
             image, name, screen.name, BUTTON_THRESHOLD, screen=screen.id, rect=rect
         )
 
-    def rename(self, button: Template, name: str) -> Template:
-        self._check(button.screen, name, button.rect, button.id)
+    def rename(
+        self, button: Template, name: str, ignore: Collection[str] = ()
+    ) -> Template:
+        self._check(button.screen, name, button.rect, ignore, button.id)
         return self.templates.update(button.id, name, button.category, button.threshold)
 
-    def move(self, button: Template, rect: Rect, image: bytes) -> list[WorkflowEntry]:
+    def move(
+        self,
+        button: Template,
+        rect: Rect,
+        image: bytes,
+        ignore: Collection[str] = (),
+    ) -> list[WorkflowEntry]:
         """Give the Button a new area and image, and update the flows that use it.
 
         Flows go first. The stored position stays the old one until they all succeed,
         so repeating the call finds and updates the remaining flows.
         """
-        self._check(button.screen, button.name, rect, button.id)
+        self._check(button.screen, button.name, rect, ignore, button.id)
         size = self.screens.get(button.screen).resolution
         area = self.area(button)
         updated, problems = [], []

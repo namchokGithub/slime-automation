@@ -71,7 +71,7 @@ A **Run Flow** step runs another saved flow, so one flow can combine several. Th
 
 **Disable** in the same menu (Ctrl+E) keeps a step in the flow, but Run flow and Dry run skip it and everything inside it. **Enable** turns it on again. **Test step** runs a disabled step. A flow whose steps are all disabled does not run. The step is saved with `"enabled": false`. Steps that are on have no such field, so older app versions can still open flows without disabled steps, but they refuse a flow that has one.
 
-The steps inside a condition, a repeat, or a retry have their own rows below it. Select one to edit, duplicate, move, disable, delete, or test it. **+ Step** then adds the new step after it, in the same branch, and **Then** and **Else** add to the end of theirs. To add a main step again, select a main step first. The settings of these inside steps work like those of a main step: click a Button on the image to choose the target, and every change applies at once. Three things differ:
+The steps inside a condition, a repeat, or a retry have their own rows below it. Select one to edit, duplicate, move, disable, delete, or test it. **+ Step** then adds the new step after it, in the same branch, and **Then** and **Else** add to the end of theirs. To add a main step again, select a main step first. The settings of these inside steps work like those of a main step: choose a target in the same way, and every change applies at once. Three things differ:
 
 - They use saved Buttons or images only. An area that you draw becomes a Button.
 - A tap keeps two times. **Wait up to** is how long it looks for its screen check and its target, and **Next screen** is how long it waits for the next screen after the tap. The run stops if the target does not appear in time. New taps wait 30 seconds. **Check once** (0) looks at the screen one time, which is also what taps saved by older versions do. The time is saved as `wait_limit` on the `tap` or `tap_template` step. Older app versions refuse a flow with this field; it is left out when the value is 0.
@@ -111,18 +111,24 @@ A Screen is a saved device screenshot. A Button is a named area on a Screen. Any
 
 1. Select a saved Screen, or use **Capture** or **Open…**. The app compares a new image with the saved Screens of the same resolution and selects the one it recognizes. A Screen is recognized by its marker, or by all of its Buttons if it has no marker. If the choice is wrong, select **New Screen from this image**.
 2. With **Draw target**, drag over a button and name it. The first Button also saves the Screen.
-3. Add a step with **+ Step**. A step without a target uses the next Button that you draw. To use a saved Button, click it on the image or choose it in **Target**, which lists the Buttons on the current Screen. This changes the target of the selected step at once. If the selected step does not use an image, or no step is selected, the next image step that you add uses the Button. Right-click a Button on the image to open its menu without changing the step.
+3. Add a step with **+ Step**. A step without a target uses the next Button that you draw. To use a saved Button, choose it in **Target**, which lists the Buttons on the current Screen, or click it on the image. A click gives it to a selected step that has no target yet. When the step already has a target, a click only selects the Button, and **Use in this step** changes the target. If the selected step does not use an image, or no step is selected, the next image step that you add uses the Button. Right-click a Button on the image to open its menu without changing the step.
 4. To use a Button for the screen check or the next screen, click **Draw** beside that setting in **Advanced settings**, then click the Button. The Button can be on another Screen.
 
-**Edit Button > Use as this Screen's marker** sets the area that proves the game is on this Screen. Steps whose target you then choose on that Screen check for the marker first, unless the step already has its own screen check.
+**Edit > Use as this Screen's marker** sets the area that proves the game is on this Screen. Steps whose target you then choose on that Screen check for the marker first, unless the step already has its own screen check.
 
 A step that uses a Button stores the Button key, such as `btn_0123456789ab`, instead of a generated template name. **Find & Tap**, **Wait for Image**, and **Condition** search only around the Button. The `roi` is the Button area plus half its size on each side, and at least 40 pixels. **Tap Position** taps the middle of the Button.
 
-**Redraw area** changes a Button's position and image after listing the flows that use it, and updates the positions in those flows. If a flow cannot be updated, the Button keeps its old position. Redraw it again to retry. Renaming does not affect flows. You cannot delete a Button or its Screen while a saved flow or the open flow uses it.
+To change a Button, click it on the image. Handles appear around it.
+
+- **Resize** by dragging an edge or a corner. **Move** it by dragging inside it while **Select** is on. **Edit > Redraw area** draws it again. Each of these changes the position and image of the Button in every flow that uses it, and asks first when a flow other than the open one does. Undo does not reverse it; drag the Button back instead. If a flow cannot be updated, the Button keeps its old position, and you can try again.
+- **Delete** it with the Delete key or **Edit > Delete**. Steps of the open flow that used it then need a new target, and **Undo** brings the Button back. If the saved version of the open flow uses the Button, its file is deleted when you save, so closing the flow without saving keeps the Button. A Button that another flow uses cannot be deleted; the message names those flows.
+- **Rename** it with **Edit > Rename…**. Flows are not affected.
+
+You cannot delete a Screen while a saved flow or the open flow uses one of its Buttons.
 
 If the game's appearance changes, capture the screen again and use **⋯ > Replace saved image with this one** above the screenshot. Then redraw the Buttons that changed.
 
-The **Draw** buttons in **Advanced settings** can also create an image for one step only: click one, then drag over the area. Each click draws one area, and the selected step uses it at once.
+The **Draw** buttons in **Advanced settings** can also create an image for one step only: click one, then drag over the area. Each click draws one area, and the selected step uses it at once. Click the area to move, resize, or delete it like a Button; Undo reverses these changes. The area is shown when the open image contains it.
 
 ### Step images and settings
 

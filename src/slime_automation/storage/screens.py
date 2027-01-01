@@ -1,10 +1,12 @@
 """Saved device screenshots that Buttons are drawn on."""
 
 import json
+import os
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from slime_automation.storage.file_cache import FileCache
 from slime_automation.vision.matching import MatchError, decode_png
 
 
@@ -32,6 +34,7 @@ def _size(image: bytes) -> tuple[int, int]:
 class ScreenStore:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
+        self._cache: FileCache[Screen] = FileCache()
 
     def _paths(self, identifier: str) -> tuple[Path, Path]:
         try:
@@ -64,12 +67,27 @@ class ScreenStore:
         return Screen(identifier, name, (width, height), marker, image)
 
     def list(self) -> list[Screen]:
-        result = []
-        for path in self.directory.glob("*.json"):
-            try:
-                result.append(self.get(path.stem))
-            except ScreenError:
+        try:
+            with os.scandir(self.directory) as found:
+                files = {entry.name: entry for entry in found}
+        except OSError:
+            return []
+        result, paths = [], []
+        for name, entry in files.items():
+            identifier, extension = os.path.splitext(name)
+            if extension != ".json" or f"{identifier}.png" not in files:
                 continue
+            path = self.directory / name
+            try:
+                result.append(
+                    self._cache.get(
+                        path, entry.stat(), lambda i=identifier: self.get(i)
+                    )
+                )
+            except (OSError, ScreenError):
+                continue
+            paths.append(path)
+        self._cache.keep_only(paths)
         return sorted(result, key=lambda screen: screen.name.casefold())
 
     def _name(self, name: str, own_id: str | None = None) -> str:
@@ -87,6 +105,7 @@ class ScreenStore:
         try:
             temporary.write_bytes(data)
             temporary.replace(path)
+            self._cache.forget(path)
         except OSError as exc:
             raise ScreenError(f"Could not save Screen: {exc}") from exc
         finally:

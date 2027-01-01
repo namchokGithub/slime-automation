@@ -84,6 +84,7 @@ from slime_automation.engine.flow_builder import (
     draft_uses,
     from_workflow,
     is_builder_template,
+    items_without,
     move_in_draft,
     nested_at,
     nested_data,
@@ -158,7 +159,7 @@ from slime_automation.ui.pages.settings import (
 from slime_automation.ui.widgets.flow_list import FlowPicker
 from slime_automation.ui.widgets.notifications import Level, notify, strip_paths
 from slime_automation.ui.widgets.step_list import StepList, StepPath, StepRow
-from slime_automation.vision.matching import MatchError
+from slime_automation.vision.matching import MatchError, find_templates
 from slime_automation.vision.resize import (
     crop,
     decode_image,
@@ -215,6 +216,16 @@ class Snapshot:
     timeout: float
     images: dict[str, bytes]
     selected: StepPath
+    deleted: frozenset[str]  # see FlowBuilderPage.deleted
+
+
+@dataclass(frozen=True)
+class DeletedButton:
+    """What Undo needs to save a Button again."""
+
+    button: Template
+    image: bytes
+    marker: bool
 
 
 def to_qimage(image: NDArray[np.uint8]) -> QImage:
@@ -222,9 +233,18 @@ def to_qimage(image: NDArray[np.uint8]) -> QImage:
 
 
 class FitCropView(CropView):
-    """Crop view that fits by default and supports zoom in/out, 100%, and pan."""
+    """Crop view that fits by default and supports zoom in/out, 100%, and pan.
+
+    It can also show one selected box. Dragging its edges or corners resizes it, and
+    dragging inside it moves it while the left button does not draw.
+    """
+
+    HANDLE = 6  # how far from an edge, in screen pixels, a drag still resizes
+    MIN_BOX = 4  # the smallest side, in image pixels
 
     clicked = Signal(int, int)
+    box_edited = Signal(QRect)
+    delete_requested = Signal()
     menu_requested = Signal(int, int, QPoint)  # image position, screen position
 
     def __init__(self, image: QImage) -> None:
@@ -235,14 +255,113 @@ class FitCropView(CropView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.fit_mode = True
         self.hand = False
+        self.box: QRect | None = None
+        self.box_before = QRect()
+        self.grip: tuple[int, int, int, int] | None = None
+        self.viewport().setMouseTracking(True)
+
+    def show_box(self, box: QRect | None) -> None:
+        """Show the handles of the selected box, or none."""
+        self.box, self.grip = box, None
+        self.viewport().update()
+
+    def _grip_at(self, point: QPoint) -> tuple[int, int, int, int] | None:
+        """Which sides (left, top, right, bottom) a drag from a point moves."""
+        if self.box is None:
+            return None
+        area = QRect(
+            self.mapFromScene(self.box.x(), self.box.y()),
+            self.mapFromScene(
+                self.box.x() + self.box.width(), self.box.y() + self.box.height()
+            ),
+        )
+        reach = self.HANDLE
+        if not area.adjusted(-reach, -reach, reach, reach).contains(point):
+            return None
+        # Keep the middle of a small box free, so that it can still be moved.
+        across, down = min(reach, area.width() // 4), min(reach, area.height() // 4)
+        sides = (
+            int(point.x() <= area.left() + across),
+            int(point.y() <= area.top() + down),
+            int(point.x() >= area.right() - across),
+            int(point.y() >= area.bottom() - down),
+        )
+        if any(sides):
+            return sides
+        return (1, 1, 1, 1) if self.hand else None
+
+    def _drag_box(self, point: QPoint) -> None:
+        start, end = self.mapToScene(self.origin), self.mapToScene(point)
+        dx, dy = round(end.x() - start.x()), round(end.y() - start.y())
+        before, bounds = self.box_before, self.sceneRect().toRect()
+        left, top = before.x(), before.y()
+        right, bottom = left + before.width(), top + before.height()
+        if all(self.grip):
+            dx = min(max(dx, -left), bounds.width() - right)
+            dy = min(max(dy, -top), bounds.height() - bottom)
+        if self.grip[0]:
+            left = max(0, left + dx)
+        if self.grip[2]:
+            right = min(bounds.width(), right + dx)
+        if self.grip[1]:
+            top = max(0, top + dy)
+        if self.grip[3]:
+            bottom = min(bounds.height(), bottom + dy)
+        if not all(self.grip):
+            if self.grip[0]:
+                left = min(left, right - self.MIN_BOX)
+            else:
+                right = max(right, left + self.MIN_BOX)
+            if self.grip[1]:
+                top = min(top, bottom - self.MIN_BOX)
+            else:
+                bottom = max(bottom, top + self.MIN_BOX)
+        box = QRect(left, top, right - left, bottom - top)
+        if bounds.contains(box):
+            self.box = box
+            self.viewport().update()
+
+    def drawForeground(self, painter, rect) -> None:
+        super().drawForeground(painter, rect)
+        if self.box is None:
+            return
+        corner = self.mapFromScene(
+            self.box.x() + self.box.width(), self.box.y() + self.box.height()
+        )
+        area = QRect(self.mapFromScene(self.box.x(), self.box.y()), corner)
+        painter.save()
+        painter.resetTransform()
+        painter.setPen(QPen(QColor("#ffffff"), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(area)
+        painter.setPen(QPen(QColor("#1a1f29"), 1))
+        painter.setBrush(QColor("#ffffff"))
+        for x in (area.left(), area.center().x(), area.right()):
+            for y in (area.top(), area.center().y(), area.bottom()):
+                if (x, y) != (area.center().x(), area.center().y()):
+                    painter.drawRect(x - 4, y - 4, 8, 8)
+        painter.restore()
 
     def set_hand(self, on: bool) -> None:
         """Let the left button move the image instead of drawing on it."""
         self.hand = on
         self._show_cursor()
 
-    def _show_cursor(self) -> None:
-        if self.panning:
+    def _show_cursor(self, over: QPoint | None = None) -> None:
+        grip = self.grip or (self._grip_at(over) if over is not None else None)
+        if grip is not None:
+            left, top, right, bottom = grip
+            if all(grip):
+                shape = Qt.CursorShape.SizeAllCursor
+            elif (left and top) or (right and bottom):
+                shape = Qt.CursorShape.SizeFDiagCursor
+            elif (right and top) or (left and bottom):
+                shape = Qt.CursorShape.SizeBDiagCursor
+            elif left or right:
+                shape = Qt.CursorShape.SizeHorCursor
+            else:
+                shape = Qt.CursorShape.SizeVerCursor
+        elif self.panning:
             shape = Qt.CursorShape.ClosedHandCursor
         elif self.hand:
             shape = Qt.CursorShape.OpenHandCursor
@@ -270,14 +389,42 @@ class FitCropView(CropView):
             self.scale(step, step)
 
     def mousePressEvent(self, event) -> None:
-        if self.hand and event.button() == Qt.MouseButton.LeftButton:
+        point = event.position().toPoint()
+        grip = self._grip_at(point)
+        if grip is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.origin, self.grip, self.box_before = point, grip, self.box
+        elif self.hand and event.button() == Qt.MouseButton.LeftButton:
             self.origin = self.last = event.position().toPoint()
             self.panning = True
         else:
             super().mousePressEvent(event)
         self._show_cursor()
 
+    def mouseMoveEvent(self, event) -> None:
+        point = event.position().toPoint()
+        if self.grip is not None:
+            self._drag_box(point)
+            return
+        super().mouseMoveEvent(event)
+        if not self.dragging:
+            self._show_cursor(point)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.delete_requested.emit()
+            return
+        super().keyPressEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:
+        if self.grip is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.grip = None
+            if self.box != self.box_before:
+                self.box_edited.emit(self.box)
+            else:
+                position = self.mapToScene(self.origin)
+                self.clicked.emit(int(position.x()), int(position.y()))
+            self._show_cursor(event.position().toPoint())
+            return
         self._release(event)
         self._show_cursor()
 
@@ -392,6 +539,15 @@ class FlowBuilderPage(QWidget):
         self.current_button: Template | None = None
         self.unused_button: Template | None = None  # chosen before adding its step
         self.redrawing: Template | None = None
+        # Areas of the selected step on this image: drawn now, or found again.
+        self.areas: dict[str, Rect] = {}
+        self.selected_area = ""  # the role of the area with handles
+        self._found_areas: dict[str, tuple[bytes, object, Rect | None]] = {}
+        # Images that the unsaved flow no longer has. The files of Buttons that the
+        # saved version still needs are deleted when the flow is saved.
+        self.deleted: set[str] = set()
+        self.trash: dict[str, DeletedButton] = {}
+        self._shown_deleted: set[str] = set()
         self._read_images: dict[str, Template] | None = None  # see _reading_once
         self._loading = False  # True while the settings show another step
         self.undo_stack: list[Snapshot] = []
@@ -697,8 +853,8 @@ class FlowBuilderPage(QWidget):
         self.draw_role = NEW_BUTTON
         self.select_tool = QPushButton("Select")
         self.select_tool.setToolTip(
-            "Click a Button to use it. Drag to move the image. "
-            "The middle mouse button always moves it."
+            "Click a Button to select it, then drag it or its edges to change it. "
+            "Drag anywhere else to move the image. The middle mouse button always moves it."
         )
         self.draw_tool = QPushButton("Draw target")
         self.draw_tool.setToolTip("Drag over a button in the image to save it.")
@@ -756,15 +912,20 @@ class FlowBuilderPage(QWidget):
         self.pick_label.setObjectName("hint")
         self.pick_label.setWordWrap(True)
         self.button_menu_button = self._menu_button(
-            "Edit Button",
+            "Edit",
+            ("Use in this step", self._use_selected),
             ("Rename…", self._rename_button),
             ("Redraw area", self._start_redraw),
             ("Use as this Screen's marker", self._use_as_marker),
-            ("Delete", self._delete_button),
+            ("Delete", self._delete_selected),
         )
+        self.use_button = QPushButton("Use in this step")
+        self.use_button.setToolTip("Make the selected Button the target of this step")
+        self.use_button.clicked.connect(self._use_selected)
         button_row.addWidget(self.size_button)
         button_row.addWidget(self.pick_label, 1)
         button_row.addStretch()
+        button_row.addWidget(self.use_button)
         button_row.addWidget(self.button_menu_button)
         image_box.addLayout(button_row)
         self._show_image_controls()
@@ -1195,7 +1356,47 @@ class FlowBuilderPage(QWidget):
         self._show_button_menu()
 
     def _show_button_menu(self) -> None:
-        self.button_menu_button.setVisible(self.current_button is not None)
+        button = self._selected_button()
+        self.button_menu_button.setVisible(
+            button is not None or bool(self.selected_area)
+        )
+        step = self._selected_step()
+        can_use = (
+            button is not None
+            and step is not None
+            and step.kind in IMAGE_KINDS
+            and self.run_worker is None
+        )
+        if can_use:
+            target = self._step_buttons(step, self._step_images()).get(ROLE_TARGET)
+            can_use = target is None or target.ref != button.ref
+        self.use_button.setVisible(can_use)
+        use, rename, _, marker, _ = self.button_menu_button.menu().actions()
+        use.setEnabled(can_use)
+        rename.setEnabled(button is not None)
+        marker.setEnabled(button is not None)
+
+    def _selected_button(self) -> Template | None:
+        """The Button that the Edit menu, the handles, and Delete work on."""
+        return None if self.selected_area else self.current_button
+
+    def _show_selection(self) -> None:
+        """Put the handles on the selected area or Button, unless one is being drawn."""
+        self._show_button_menu()
+        if self.view is None:
+            return
+        rect = self.areas.get(self.selected_area)
+        button = self._selected_button()
+        if button is not None and any(
+            other.id == button.id for other in self.screen_buttons
+        ):
+            rect = button.rect
+        busy = (
+            self.run_worker is not None
+            or self.redrawing is not None
+            or self.draw_role != NEW_BUTTON
+        )
+        self.view.show_box(None if rect is None or busy else QRect(*rect))
 
     # ----- flows ----------------------------------------------------------------
 
@@ -1711,6 +1912,7 @@ class FlowBuilderPage(QWidget):
             self.expected = None
         self.pending_images = {}
         self.dirty = False
+        self._delete_unused_files()
         self.refresh()
         self._refresh_step_rows()
 
@@ -1869,7 +2071,7 @@ class FlowBuilderPage(QWidget):
         self.current_button = None
         self.unused_button = None
         self.redrawing = None
-        self.boxes = {}
+        self.boxes, self.areas, self.selected_area = {}, {}, ""
         self.box_items = {}
         if self.view is not None:
             self.image_area.removeWidget(self.view)
@@ -1884,6 +2086,8 @@ class FlowBuilderPage(QWidget):
             )
         )
         self.view.clicked.connect(self._clicked)
+        self.view.box_edited.connect(self._box_edited)
+        self.view.delete_requested.connect(self._delete_selected)
         self.view.menu_requested.connect(self._show_menu_for_button)
         self.image_area.addWidget(self.view, 1)
         self._show_image_controls()
@@ -1896,6 +2100,7 @@ class FlowBuilderPage(QWidget):
         if on:
             self.set_draw_role(NEW_BUTTON)
             self.redrawing = None
+            self._show_selection()
         if self.view is not None:
             self.view.set_hand(on)
 
@@ -1910,6 +2115,7 @@ class FlowBuilderPage(QWidget):
             self.status.setText(
                 f"{ROLE_LABELS[role]}: drag an area on the image, or click a Button."
             )
+        self._show_selection()
 
     def _zoom(self, factor: float) -> None:
         if self.view is not None:
@@ -1982,7 +2188,7 @@ class FlowBuilderPage(QWidget):
 
     def _clear_boxes(self) -> None:
         """Forget the areas drawn for the step that was selected."""
-        self.boxes = {}
+        self.boxes, self.selected_area = {}, ""
         self.unused_button = None
         self._draw_roles()
 
@@ -2004,12 +2210,61 @@ class FlowBuilderPage(QWidget):
 
         if self._edit_step(change, size=size):
             self.boxes[role] = rect
+            self.selected_area = role
             self._draw_roles()
+
+    def _own_image(self, step: VisualStep, role: str) -> str | None:
+        """The image that belongs to this step only and shows an area of it."""
+        own = role
+        if role == ROLE_TARGET and step.kind != "tap_image":
+            own = "check"
+            if step.kind == "tap_point" and step.has_check:
+                return None  # the target is a position without an image
+        if own in step.refs:
+            return None
+        return step_templates(self.draft.flow_id, step).get(own)
+
+    def _find_area(self, name: str) -> Rect | None:
+        """Where the image of a step was cut from, if this image shows it."""
+        data = self._load_template_bytes(name)
+        if data is None:
+            return None
+        known = self._found_areas.get(name)
+        if known is not None and known[0] == data and known[1] is self.image:
+            return known[2]
+        try:
+            matches = find_templates(self.image, {name: decode_image(data)}, 0.95)
+        except MatchError:
+            matches = []
+        found = None
+        if matches:
+            x, y, width, height = matches[0].bounds
+            found = (int(x), int(y), int(width), int(height))
+        self._found_areas[name] = data, self.image, found
+        return found
+
+    def _step_areas(self) -> dict[str, Rect]:
+        """The areas that belong to the selected step only."""
+        step = self._selected_step()
+        if self.image is None or step is None or self._is_nested():
+            return {}
+        areas = dict(self.boxes)
+        if step.kind in IMAGE_KINDS:
+            for role in (ROLE_TARGET, "check", "next"):
+                name = self._own_image(step, role)
+                if name and role not in areas and (found := self._find_area(name)):
+                    areas[role] = found
+        if step.kind not in TAP_KINDS or not step.has_check:
+            areas.pop("check", None)
+        return areas
 
     def _draw_roles(self) -> None:
         """Outline the areas that the selected step uses on this image."""
         records = self._step_images()
         used = self._step_buttons(self._selected_step(), records)
+        self.areas = self._step_areas()
+        if self.selected_area not in self.areas:
+            self.selected_area = ""
         if self.view is not None:
             scene = self.view.scene()
             for item in self.box_items.values():
@@ -2019,7 +2274,7 @@ class FlowBuilderPage(QWidget):
                 role: button.rect
                 for role, button in used.items()
                 if self.screen is not None and button.screen == self.screen.id
-            } | self.boxes
+            } | self.areas
             for role, rect in shown.items():
                 pen = QPen(QColor(BOX_COLOURS[role]), 3)
                 pen.setCosmetic(True)
@@ -2030,9 +2285,9 @@ class FlowBuilderPage(QWidget):
             " · ".join(
                 f"{ROLE_LABELS[role]}: {button.label}" for role, button in used.items()
             )
-            or "Click a Button to use it in the step."
+            or "Click a Button to select it."
         )
-        self._show_button_menu()
+        self._show_selection()
         self._refresh_targets(records)
 
     # ----- Screens and Buttons --------------------------------------------------
@@ -2104,10 +2359,13 @@ class FlowBuilderPage(QWidget):
 
     def _refresh_buttons(self) -> None:
         """Reload the current Screen's Buttons and draw their outlines."""
-        self.screen_buttons = (
-            self.library.buttons(self.screen.id) if self.screen is not None else []
-        )
-        records = {t.id: t for t in self.templates.list()}
+        self._shown_deleted = set(self.deleted)
+        records = {t.id: t for t in self.templates.list() if t.ref not in self.deleted}
+        self.screen_buttons = [
+            t
+            for t in records.values()
+            if self.screen is not None and t.key and t.screen == self.screen.id
+        ]
         if self.current_button is not None:
             self.current_button = records.get(self.current_button.id)
         if self.unused_button is not None:
@@ -2154,34 +2412,90 @@ class FlowBuilderPage(QWidget):
         hits = [b for b in self.screen_buttons if QRect(*b.rect).contains(x, y)]
         return min(hits, key=lambda b: b.rect[2] * b.rect[3], default=None)
 
+    def _area_at(self, x: int, y: int) -> str:
+        """The role of the smallest area of the step at a position on the image."""
+        hits = [r for r, rect in self.areas.items() if QRect(*rect).contains(x, y)]
+        return min(hits, key=lambda r: self.areas[r][2] * self.areas[r][3], default="")
+
+    def _select_at(self, x: int, y: int) -> bool:
+        """Select the area or the Button at a position; the smaller one wins."""
+        role, button = self._area_at(x, y), self._button_at(x, y)
+        if role and button is not None:
+            area, other = self.areas[role], button.rect
+            if area[2] * area[3] > other[2] * other[3]:
+                role = ""
+        self.selected_area = role
+        self.current_button = None if role else button
+        self._show_selection()
+        return bool(role) or button is not None
+
     def _clicked(self, x: int, y: int) -> None:
         if self.run_worker is not None:
             return
-        button = self._button_at(x, y)
-        if button is None:
+        role = self.draw_role
+        if role != NEW_BUTTON:
+            button = self._button_at(x, y)
+            if button is None:
+                self.status.setText("No Button here. Drag to draw an area.")
+                return
+            self.set_draw_role(NEW_BUTTON)
+            self._choose_button(role, button)
+            return
+        if not self._select_at(x, y):
             self.status.setText("No Button here. Use Draw target to create one.")
             return
-        role = self.draw_role
-        self.set_draw_role(NEW_BUTTON)
-        self._choose_button(ROLE_TARGET if role == NEW_BUTTON else role, button)
+        if self.selected_area:
+            self.status.setText(
+                f"{ROLE_LABELS[self.selected_area]} of this step selected. Drag it or "
+                "its edges to change it, or press Delete."
+            )
+            return
+        button = self.current_button
+        step = self._selected_step()
+        if step is None or step.kind not in IMAGE_KINDS or self._needs_target(step):
+            self._choose_button(ROLE_TARGET, button)
+            return
+        # The step keeps its target: a click can also be the start of a change.
+        self.unused_button = button
+        self.status.setText(
+            f"{button.label} selected. Drag it or its edges to change it, or press "
+            "Delete."
+        )
+
+    def _use_selected(self) -> None:
+        button = self._chosen_button()
+        if button is not None and self.run_worker is None:
+            self._choose_button(ROLE_TARGET, button)
 
     def _show_menu_for_button(self, x: int, y: int, position: QPoint) -> None:
-        """Open the Button commands without using the Button in the step."""
-        button = self._button_at(x, y)
-        if button is None or self.run_worker is not None:
-            return
-        self.current_button = button
-        self._show_button_menu()
-        self.button_menu_button.menu().popup(position)
+        """Select what is at a position and open its commands."""
+        if self.run_worker is None and self._select_at(x, y):
+            self.button_menu_button.menu().popup(position)
+
+    def _box_edited(self, box: QRect) -> None:
+        """Move or resize the selected area or Button."""
+        rect = (box.x(), box.y(), box.width(), box.height())
+        button = self._selected_button()
+        try:
+            if self.run_worker is not None:
+                return
+            if self.selected_area:
+                self.set_box(self.selected_area, rect)
+            elif button is not None:
+                self._move_button(button, rect)
+        except (ValueError, OSError) as exc:
+            self._warn(str(exc))
+        finally:
+            self._show_selection()
 
     def _choose_button(self, role: str, button: Template) -> None:
         """Use a Button in the selected step, or keep it for the next new step."""
-        self.current_button = button
-        users = self._users(button)
+        self.current_button, self.selected_area = button, ""
         step = self._selected_step()
         if step is None or step.kind not in IMAGE_KINDS:
             self.unused_button = button
             self._draw_roles()
+            users = self._users(button)
             self.status.setText(
                 f"{button.label} · "
                 + (f"used by {', '.join(users)}" if users else "not used by any flow")
@@ -2246,9 +2560,13 @@ class FlowBuilderPage(QWidget):
             )
             self._refresh_screens()
         button = self.library.create(
-            self.screen, name, rect, encode_png(crop(self.image, rect))
+            self.screen,
+            name,
+            rect,
+            encode_png(crop(self.image, rect)),
+            self.deleted,
         )
-        self.current_button = button
+        self.current_button, self.selected_area = button, ""
         self._refresh_buttons()
         step = self._selected_step()
         if step is not None and (role or self._needs_target(step)):
@@ -2260,9 +2578,18 @@ class FlowBuilderPage(QWidget):
         self._done(f"Button '{button.label}' saved. The next step you add can use it.")
 
     def _chosen_button(self) -> Template | None:
-        if self.current_button is None:
+        button = self._selected_button()
+        if button is None:
             self._warn("Click a Button on the Screen first.")
-        return self.current_button
+        return button
+
+    def _other_users(self, button: Template) -> list[str]:
+        """Names of the saved flows that use the Button, without the open flow."""
+        return [
+            entry.workflow.name
+            for entry in self.library.uses(button)
+            if self.draft is None or entry.workflow.id != self.draft.flow_id
+        ]
 
     def _users(self, button: Template) -> list[str]:
         """Names of saved flows, and the open flow, that use the Button."""
@@ -2272,6 +2599,9 @@ class FlowBuilderPage(QWidget):
         return list(names.values())
 
     def _start_redraw(self) -> None:
+        if self.selected_area:
+            self.set_draw_role(self.selected_area)
+            return
         button = self._chosen_button()
         if button is None:
             return
@@ -2281,14 +2611,15 @@ class FlowBuilderPage(QWidget):
         self.set_draw_role(NEW_BUTTON)
         self.draw_tool.setChecked(True)
         self.redrawing = button
+        self._show_selection()
         self.status.setText(f"Drag the new area for '{button.label}'.")
 
     def _move_button(self, button: Template, rect: Rect) -> None:
         validate_box(rect, (self.image.shape[1], self.image.shape[0]))
-        users = self._users(button)
-        if not self.confirm_change(
+        others = self._other_users(button)
+        if others and not self.confirm_change(
             f"Change the area and image of '{button.label}'?\n\n"
-            + (f"Flows that use it: {', '.join(users)}" if users else "No flow uses it.")
+            f"Other flows that use it: {', '.join(others)}"
         ):
             self.status.setText("Button not changed.")
             return
@@ -2301,7 +2632,7 @@ class FlowBuilderPage(QWidget):
         error = None
         try:
             updated = self.library.move(
-                button, rect, encode_png(crop(self.image, rect))
+                button, rect, encode_png(crop(self.image, rect)), self.deleted
             )
         except ButtonUpdateError as exc:
             updated, error = exc.updated, exc
@@ -2349,7 +2680,7 @@ class FlowBuilderPage(QWidget):
         name = self.ask_text("Rename Button", "Button name", button.name)
         if name is not None:
             self._library_action(
-                lambda: f"Renamed to '{self.library.rename(button, name).label}'."
+                lambda: f"Renamed to '{self.library.rename(button, name, self.deleted).label}'."
             )
 
     def _use_as_marker(self) -> None:
@@ -2371,19 +2702,128 @@ class FlowBuilderPage(QWidget):
                 f"Button '{button.name}' is used by the open flow '{self.draft.flow_id}'."
             )
 
+    def _delete_selected(self) -> None:
+        if self.run_worker is not None:
+            return
+        if self.selected_area:
+            self._delete_area(self.selected_area)
+        else:
+            self._delete_button()
+
+    def _delete_area(self, role: str) -> None:
+        """Remove an area that belongs to the selected step only."""
+        step, index = deepcopy(self._selected_step()), self._selected()
+        name = self._own_image(step, role)
+        self._remember()
+        if name is not None:
+            self.deleted.add(name)
+            self.pending_images.pop(name, None)
+        if role == ROLE_TARGET:
+            step.roi = step.point = None
+        elif role == "check":
+            step.has_check = False
+        else:
+            step.has_next = False
+        self.draft.items[index] = step
+        self.boxes.pop(role, None)
+        self.selected_area = ""
+        self.dirty = True
+        self._refresh_step_rows()
+        self._done(f"{ROLE_LABELS[role]} deleted. Undo brings it back.")
+
     def _delete_button(self) -> None:
         button = self._chosen_button()
-        if button is None or not self.confirm_delete(button.label):
+        if button is None:
             return
-
-        def apply() -> str:
-            self._refuse_if_open_flow_uses(button)
-            self.library.delete(button)
+        try:
+            if others := self._other_users(button):
+                raise TemplateError(
+                    f"Button '{button.name}' is used by: {', '.join(others)}. "
+                    "Change those flows first."
+                )
+            if self.draft is None:
+                if not self.confirm_delete(button.label):
+                    return
+                self.library.delete(button)
+                message = f"Deleted '{button.label}'."
+            else:
+                message = self._delete_from_draft(button)
             if self.screen is not None:
                 self.screen = self.library.screens.get(self.screen.id)
-            return f"Deleted '{button.label}'."
+        except (ValueError, OSError) as exc:
+            self._warn(str(exc))
+            return
+        self.current_button = None
+        self._refresh_buttons()
+        if self.draft is not None:
+            self._refresh_step_rows()
+        self._done(message)
 
-        self._library_action(apply)
+    def _delete_from_draft(self, button: Template) -> str:
+        """Take a Button out of the open flow, in a way that Undo can reverse."""
+        area = self.library.area(button)
+        used = draft_uses(self.draft, area)
+        items = items_without(self.draft, area) if used else self.draft.items
+        kept = DeletedButton(
+            button,
+            button.path.read_bytes(),
+            self.library.screens.get(button.screen).marker == button.key,
+        )
+        before = self._snapshot()
+        if not self.library.uses(button):
+            self.library.delete(button)
+        self._remember(before=before)
+        self.trash[button.ref] = kept
+        self.deleted.add(button.ref)
+        self.draft.items = list(items)
+        if used:
+            self.dirty = True
+        return f"Deleted '{button.label}'. " + (
+            "Steps that used it need a new target. Undo brings it back."
+            if used
+            else "Undo brings it back."
+        )
+
+    def _set_deleted(self, wanted: Collection[str]) -> None:
+        """Bring back or delete Buttons, so that Undo and Redo include them."""
+        files = self._saved_images()
+        for ref in self.deleted ^ set(wanted):
+            kept = self.trash.get(ref)
+            if kept is None:
+                continue
+            button = kept.button
+            try:
+                if ref in wanted:
+                    if ref in files and not self.library.uses(files[ref]):
+                        self.library.delete(files[ref])
+                elif ref not in files:
+                    self.templates.create(
+                        kept.image,
+                        button.name,
+                        button.category,
+                        button.threshold,
+                        screen=button.screen,
+                        rect=button.rect,
+                        identifier=button.id,
+                    )
+                    if kept.marker:
+                        self.library.screens.update(button.screen, marker=button.key)
+            except (ValueError, OSError) as exc:
+                self._warn(str(exc))
+        self.deleted = set(wanted)
+
+    def _delete_unused_files(self) -> None:
+        """Delete the Buttons that only the last saved version of the flow used."""
+        files = self._saved_images()
+        for ref in sorted(self.deleted):
+            if ref not in self.trash:
+                self.deleted.discard(ref)  # an area; the save took care of its file
+            elif ref in files:
+                try:
+                    self.library.delete(files[ref])
+                except (ValueError, OSError) as exc:
+                    self.deleted.discard(ref)
+                    self._warn(str(exc))
 
     def _saved_screen(self) -> Screen | None:
         if self.screen is None:
@@ -3429,14 +3869,15 @@ class FlowBuilderPage(QWidget):
             self.draft.timeout,
             dict(self.pending_images),
             self.step_list.path(),
+            frozenset(self.deleted),
         )
 
-    def _remember(self, key: str = "") -> None:
+    def _remember(self, key: str = "", before: Snapshot | None = None) -> None:
         """Keep the state before a change; changes with the same key are one."""
         if key and key == self._undo_key:
             return
         self._undo_key = key
-        self.undo_stack.append(self._snapshot())
+        self.undo_stack.append(before or self._snapshot())
         del self.undo_stack[:-MAX_UNDO]
         self.redo_stack.clear()
         self._show_undo()
@@ -3444,6 +3885,8 @@ class FlowBuilderPage(QWidget):
     def _clear_undo(self) -> None:
         self.undo_stack.clear()
         self.redo_stack.clear()
+        self.deleted.clear()
+        self.trash.clear()
         self._undo_key = ""
         self._show_undo()
 
@@ -3465,6 +3908,7 @@ class FlowBuilderPage(QWidget):
         self.draft.resolution = state.resolution
         self.draft.timeout = state.timeout
         self.pending_images = dict(state.images)
+        self._set_deleted(state.deleted)
         self.flow_timeout.setValue(state.timeout)
         self.dirty = True
         self._undo_key = ""
@@ -3477,7 +3921,7 @@ class FlowBuilderPage(QWidget):
             return
         saved = {
             record.ref: record.path.read_bytes()
-            for record in self._step_images().values()
+            for record in self._saved_images().values()
             if is_builder_template(self.draft.flow_id, record.ref)
             and record.path.is_file()
         }
@@ -3839,6 +4283,12 @@ class FlowBuilderPage(QWidget):
     def _step_images(self) -> dict[str, Template]:
         if self._read_images is not None:
             return self._read_images
+        return {
+            ref: t for ref, t in self._saved_images().items() if ref not in self.deleted
+        }
+
+    def _saved_images(self) -> dict[str, Template]:
+        """Every saved image, also the ones that the unsaved flow has deleted."""
         try:
             return {t.ref: t for t in self.templates.list()}
         except OSError:
@@ -3875,6 +4325,8 @@ class FlowBuilderPage(QWidget):
         with self._reading_once():
             self._fill_steps(select)
             self._step_selected()
+        if self._shown_deleted != self.deleted:
+            self._refresh_buttons()
 
     def _refresh_step_rows(self) -> None:
         """List the steps again and keep the selection and the drawn areas."""
@@ -4289,6 +4741,7 @@ class FlowBuilderPage(QWidget):
         for widget in self.edit_controls:
             widget.setEnabled(False)
         self._show_undo()
+        self._show_selection()
         self.stop_button.setEnabled(True)
         self.stop_button.show()
         self.run_button.hide()

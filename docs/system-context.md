@@ -71,7 +71,7 @@ Template metadata stores thresholds, workflow detection steps carry their own th
 
 ### Detection cost and frame consistency
 
-`AdbVisionDevice.detect()` captures a screenshot for each detection. Matching tries the original size first and stops at the first size that meets the threshold. Other sizes are searched in a smaller copy first, and likely places are checked at full size. A device that answered less than a second ago is not asked again whether it is connected. See [architecture.md](architecture.md).
+`AdbVisionDevice.detect()` captures a screenshot for each detection. Matching tries the original size first and stops at the first size that meets the threshold. Other sizes are searched in a smaller copy first, and likely places are checked at full size. A device that answered less than a second ago is not asked again whether it is connected. A screenshot on which an image was found also serves the next check for up to 0.5 seconds, so a tap usually needs one screenshot instead of two. See [architecture.md](architecture.md).
 
 One search of a full screen for an image that is not there, over all 76 sizes, took this long on a Mac with generated images. The times leave out ADB and PNG decoding.
 
@@ -82,7 +82,7 @@ One search of a full screen for an image that is not there, over all 76 sizes, t
 
 Times on Windows are not known yet. The `Image checks` line in **Tools > Logs** reports them after each run. If the screenshot takes the most time, consider a capture without PNG compression.
 
-`tap_template` checks its required screen and tap target on one frame. A preceding `wait_for` and the `expected_next` check use separate frames. The screen can still change between the capture and the tap.
+`tap_template` checks its required screen and tap target on one frame. A frame on which a preceding `wait_for` or `expected_next` check found its image is used again for up to 0.5 seconds. The screen can still change between the capture and the tap. A tap now follows sooner after its image appears, so a game that ignores input during a transition can need a **Wait** step before it.
 
 ### Build Flow limits
 

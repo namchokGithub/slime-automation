@@ -122,6 +122,7 @@ class WorkflowRunner:
         with self.control:
             self.paused = True
             self.pause_epoch += 1
+            self._forget_frame()
             self.control.notify_all()
 
     def resume(self) -> None:
@@ -133,6 +134,12 @@ class WorkflowRunner:
         with self.control:
             self.stopped = True
             self.control.notify_all()
+
+    def _forget_frame(self) -> None:
+        """Make the device take a new screenshot for the next image check."""
+        forget = getattr(self.device, "forget_frame", None)
+        if callable(forget):
+            forget()
 
     def _check(self, serial: str, deadline: float) -> None:
         with self.control:
@@ -149,6 +156,7 @@ class WorkflowRunner:
             raise WorkflowError("Device disconnected.")
 
     def _wait(self, seconds: float, serial: str, deadline: float) -> None:
+        self._forget_frame()
         end = min(time.monotonic() + seconds, deadline)
         while time.monotonic() < end:
             self._check(serial, deadline)
@@ -289,6 +297,7 @@ class WorkflowRunner:
             with self.control:
                 if not self.paused and epoch == self.pause_epoch:
                     return result
+                self._forget_frame()
 
     def _wait_for(
         self, serial: str, template: str, threshold: float, deadline: float, roi=None
@@ -575,6 +584,7 @@ class WorkflowRunner:
                     self._check(serial, deadline)
                     with self.control:
                         if self.paused or self.pause_epoch != epoch:
+                            self._forget_frame()
                             continue
                         if self.stopped:
                             raise WorkflowStopped("Workflow stopped by user.")

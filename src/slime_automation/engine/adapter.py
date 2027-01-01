@@ -17,6 +17,11 @@ logger = logging.getLogger("slime_automation.engine")
 # A device that answered this many seconds ago is not asked again. Each question starts
 # an ADB process.
 CONNECTED_FOR = 1.0
+# A screenshot on which an image was found can also show the next image. It is used for
+# this many seconds, and never after input, a wait, or a pause.
+FRAME_FOR = 0.5
+
+Frame = tuple[str, float, NDArray[np.uint8]]  # serial, time, screenshot
 
 
 class AdbVisionDevice:
@@ -35,6 +40,8 @@ class AdbVisionDevice:
         self._cache: dict[Path, tuple[int, NDArray[np.uint8]]] = {}
         self._answered: tuple[str, float] | None = None
         self._times: dict[str, list[float]] = {}
+        self._kept: Frame | None = None
+        self._size: tuple[str, tuple[int, int]] | None = None
 
     def _load_template(self, path: Path) -> NDArray[np.uint8]:
         try:
@@ -51,6 +58,7 @@ class AdbVisionDevice:
     def screen_size(self, serial: str) -> tuple[int, int]:
         """Size of a real capture, so it follows the current screen orientation."""
         height, width = decode_png(self.adb.screenshot(serial)).shape[:2]
+        self._size = (serial, (width, height))
         return width, height
 
     def capture_diagnostic(self, serial: str) -> bytes:
@@ -71,7 +79,17 @@ class AdbVisionDevice:
     def _timed(self, name: str, started: float) -> None:
         self._times.setdefault(name, []).append(perf_counter() - started)
 
-    def _frame(self, serial: str) -> NDArray[np.uint8]:
+    def forget_frame(self) -> None:
+        """Take a new screenshot for the next check, because the screen can change."""
+        self._kept = None
+
+    def _recent_frame(self, serial: str) -> Frame | None:
+        frame, self._kept = self._kept, None
+        if frame and frame[0] == serial and monotonic() - frame[1] < FRAME_FOR:
+            return frame
+        return None
+
+    def _frame(self, serial: str) -> Frame:
         """The current screen."""
         started = perf_counter()
         try:
@@ -86,7 +104,8 @@ class AdbVisionDevice:
         started = perf_counter()
         image = decode_png(png)
         self._timed("decode", started)
-        return image
+        self._size = (serial, (image.shape[1], image.shape[0]))
+        return serial, self._answered[1], image
 
     def log_times(self) -> None:
         """Log how long the image checks took since the last call."""
@@ -99,8 +118,9 @@ class AdbVisionDevice:
             for name, values in times.items()
         ]
         logger.info(
-            "Image checks: %d. Average times: %s.",
-            len(times["screenshot"]),
+            "Image checks: %d on %d screenshots. Average times: %s.",
+            len(times["search"]),
+            len(times.get("screenshot", ())),
             ", ".join(parts),
         )
 
@@ -136,8 +156,17 @@ class AdbVisionDevice:
     ) -> tuple[int, int] | None:
         if template not in self.templates:
             raise WorkflowError(f"Unknown template: {template}")
-        screenshot = self._frame(serial)
-        return self._match_on_frame(screenshot, template, threshold, roi)
+        # Only a found image is trusted on a kept frame: a missing one can have
+        # appeared since then.
+        for take in (self._recent_frame, self._frame):
+            frame = take(serial)
+            if frame is None:
+                continue
+            match = self._match_on_frame(frame[2], template, threshold, roi)
+            if match is not None:
+                self._kept = frame
+                return match
+        return None
 
     def detect_pair(
         self,
@@ -153,7 +182,32 @@ class AdbVisionDevice:
             raise WorkflowError(f"Unknown template: {state_template}")
         if target_template not in self.templates:
             raise WorkflowError(f"Unknown template: {target_template}")
-        screenshot = self._frame(serial)
+        found = None, None
+        for take in (self._recent_frame, self._frame):
+            frame = take(serial)
+            if frame is None:
+                continue
+            found = self._pair_on_frame(
+                frame[2],
+                state_template,
+                state_threshold,
+                target_template,
+                target_threshold,
+                target_roi,
+            )
+            if None not in found:
+                break
+        return found
+
+    def _pair_on_frame(
+        self,
+        screenshot: NDArray[np.uint8],
+        state_template: str,
+        state_threshold: float,
+        target_template: str,
+        target_threshold: float,
+        target_roi: tuple[int, int, int, int] | None,
+    ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
         if (
             state_template == target_template
             and target_roi is None
@@ -173,19 +227,26 @@ class AdbVisionDevice:
         return state, target
 
     def _bounds(self, serial: str, *points: tuple[int, int]) -> None:
-        width, height = self.adb.resolution(serial)
+        # The last screenshot has the size, and asking the device takes a while.
+        if self._size is not None and self._size[0] == serial:
+            width, height = self._size[1]
+        else:
+            width, height = self.adb.resolution(serial)
         if any(not (0 <= x < width and 0 <= y < height) for x, y in points):
             raise WorkflowError("Input coordinates are outside the device screen.")
 
     def tap(self, serial: str, x: int, y: int) -> None:
+        self.forget_frame()
         self._bounds(serial, (x, y))
         self.adb.tap(serial, x, y)
 
     def press_key(self, serial: str, key: str) -> None:
+        self.forget_frame()
         self.adb.press_key(serial, key)
 
     def swipe(
         self, serial: str, x1: int, y1: int, x2: int, y2: int, duration: int
     ) -> None:
+        self.forget_frame()
         self._bounds(serial, (x1, y1), (x2, y2))
         self.adb.swipe(serial, x1, y1, x2, y2, duration)

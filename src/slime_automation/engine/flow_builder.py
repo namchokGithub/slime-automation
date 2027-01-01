@@ -340,6 +340,50 @@ def move_in_draft(draft: FlowDraft, button: ButtonArea, rect: Rect, size: Size) 
         item.repeat_steps = move_steps(item.repeat_steps, button, rect, size)
 
 
+def _drop_button(step: VisualStep, flow_id: str, button: ButtonArea) -> None:
+    names = step_templates(flow_id, step)
+    if names.get("target", names.get("check")) == button.key:
+        step.roi = None
+    if button.taps(step.point, names.get("check")):
+        step.point = None
+    step.refs = {role: name for role, name in step.refs.items() if name != button.key}
+    for branch in ("then_steps", "else_steps", "repeat_steps"):
+        setattr(
+            step, branch, [_nested_without(d, button) for d in getattr(step, branch)]
+        )
+
+
+def _nested_without(data: dict, button: ButtonArea) -> dict:
+    if not steps_use([data], button):
+        return data
+    step = nested_visual(data)
+    if step is None:
+        raise ValueError(
+            f"Step '{data.get('id')}' uses this Button. Change it in its form first."
+        )
+    _drop_button(step, "", button)
+    return nested_data(step, data)
+
+
+def items_without(
+    draft: FlowDraft, button: ButtonArea
+) -> list[VisualStep | LockedStep]:
+    """Copy the steps without this Button; the steps that used it need another one."""
+    result = []
+    for item in draft.items:
+        if isinstance(item, LockedStep):
+            if steps_use([item.data], button):
+                raise ValueError(
+                    f"Step '{item.data.get('id')}' was not made here and uses this "
+                    "Button. Delete the step first."
+                )
+        else:
+            item = deepcopy(item)
+            _drop_button(item, draft.flow_id, button)
+        result.append(item)
+    return result
+
+
 # The lists of steps inside a step, with the text to show for each one: fields of a
 # `VisualStep` by kind, and keys of a workflow step by action.
 BRANCHES = {
