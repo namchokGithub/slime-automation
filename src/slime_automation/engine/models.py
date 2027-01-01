@@ -12,6 +12,9 @@ from pydantic import (
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
 Seconds = Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)]
+# A whole run can be long: games can need many minutes for each round.
+MAX_RUN_SECONDS = 24 * 3600
+RunSeconds = Annotated[float, Field(gt=0, le=MAX_RUN_SECONDS, allow_inf_nan=False)]
 Coordinate = Annotated[int, Field(ge=0, le=100000)]
 Pixels = Annotated[int, Field(ge=1, le=100000)]
 
@@ -223,7 +226,7 @@ class Workflow(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     steps: list[WorkflowStep] = Field(min_length=1, max_length=100)
     max_steps: int = Field(default=1000, ge=1, le=10000)
-    timeout: Seconds = 600
+    timeout: RunSeconds = 600
     resolution: list[Pixels] | None = Field(
         default=None,
         min_length=2,

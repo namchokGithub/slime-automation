@@ -78,9 +78,9 @@ def test_the_new_flow_has_the_steps_of_each_flow_in_order(page):  # noqa: F811
 
 
 def test_the_time_and_step_limits_have_a_maximum(page):  # noqa: F811
-    saved_waits(page, "one", 1, timeout=3000)
+    saved_waits(page, "one", 1, timeout=50000)
     combine(page, "one", "one")
-    assert page.draft.timeout == 3600
+    assert page.draft.timeout == 86400
     assert page.draft.max_steps == 2000
     assert page.save(), page.status.text()
 

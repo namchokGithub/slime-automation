@@ -1213,7 +1213,7 @@
     "timeout": {
       "default": 600,
       "exclusiveMinimum": 0,
-      "maximum": 3600,
+      "maximum": 86400,
       "title": "Timeout",
       "type": "number"
     },

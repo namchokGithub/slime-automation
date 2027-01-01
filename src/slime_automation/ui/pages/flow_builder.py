@@ -104,7 +104,13 @@ from slime_automation.engine.flow_builder import (
     walk_steps,
     workflow_refs,
 )
-from slime_automation.engine.models import CONDITION_WAIT, KEYS, RunWorkflow, Workflow
+from slime_automation.engine.models import (
+    CONDITION_WAIT,
+    KEYS,
+    MAX_RUN_SECONDS,
+    RunWorkflow,
+    Workflow,
+)
 from slime_automation.engine.runner import (
     StepProgress,
     WorkflowError,
@@ -200,7 +206,7 @@ ACTIONS = {
 TAP_KINDS = ("tap_image", "tap_point")
 REPEAT_KINDS = ("repeat", "retry")  # their steps are in `repeat_steps`
 MAX_UNDO = 100
-MAX_TIME, MAX_RUN_STEPS = 3600.0, 10000  # the most that a workflow file allows
+MAX_RUN_STEPS = 10000  # the most that a workflow file allows
 INPUT_ACTIONS = ("tap", "tap_template", "swipe", "tap_center", "press_key")
 
 
@@ -712,7 +718,7 @@ class FlowBuilderPage(QWidget):
         self.save_button.clicked.connect(self.save)
         self.flow_timeout = QDoubleSpinBox()
         self.flow_timeout.setLocale(QLocale.c())
-        self.flow_timeout.setRange(1, 3600)
+        self.flow_timeout.setRange(1, MAX_RUN_SECONDS)
         self.flow_timeout.setDecimals(0)
         self.flow_timeout.setValue(600)
         self.flow_timeout.setSuffix(" s")
@@ -722,7 +728,10 @@ class FlowBuilderPage(QWidget):
         limit = QFormLayout()
         limit.addRow("Time limit", self.flow_timeout)
         flow_settings.addLayout(limit)
-        limit_hint = QLabel("A run stops with an error when it takes longer than this.")
+        limit_hint = QLabel(
+            "A run stops with an error when it takes longer than this. "
+            "3600 s is 1 hour, and the most is 86400 s (24 hours)."
+        )
         limit_hint.setObjectName("hint")
         limit_hint.setWordWrap(True)
         flow_settings.addWidget(limit_hint)
@@ -1664,7 +1673,7 @@ class FlowBuilderPage(QWidget):
             flow_id=flow_id,
             name=name,
             items=copies,
-            timeout=min(MAX_TIME, sum(w.timeout for w in workflows)),
+            timeout=min(float(MAX_RUN_SECONDS), sum(w.timeout for w in workflows)),
             max_steps=min(MAX_RUN_STEPS, sum(w.max_steps for w in workflows)),
             resolution=tuple(resolution) if resolution else None,
         )
