@@ -21,6 +21,9 @@ CONNECTED_FOR = 1.0
 # this many seconds, and never after input, a wait, or a pause.
 FRAME_FOR = 0.5
 
+# Keys of saved Buttons start with this. The `roi` of a Button is where it was drawn.
+BUTTON_PREFIX = "btn_"
+
 Frame = tuple[str, float, NDArray[np.uint8]]  # serial, time, screenshot
 
 
@@ -135,15 +138,24 @@ class AdbVisionDevice:
         if path is None:
             raise WorkflowError(f"Unknown template: {template}")
         started = perf_counter()
-        matches = find_templates(
-            screenshot,
-            {template: self._load_template(path)},
-            threshold,
-            roi,
-            multi_scale=self.multi_scale,
-            early_exit=True,
-            cancelled=self.cancelled,
-        )
+        # A Button can move, so look on the whole screen when it is not near its place.
+        # The `roi` of any other image is a limit that the workflow sets.
+        areas = [roi]
+        if roi is not None and template.startswith(BUTTON_PREFIX):
+            areas.append(None)
+        matches = []
+        for area in areas:
+            matches = find_templates(
+                screenshot,
+                {template: self._load_template(path)},
+                threshold,
+                area,
+                multi_scale=self.multi_scale,
+                early_exit=True,
+                cancelled=self.cancelled,
+            )
+            if matches or (self.cancelled and self.cancelled()):
+                break
         self._timed("search", started)
         return matches[0].center if matches else None
 

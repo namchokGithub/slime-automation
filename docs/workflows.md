@@ -83,7 +83,7 @@ During a run of the open flow, a green outline in the list marks the step that i
 
 **+ Step > From another flow…** copies steps of other saved flows after the selected step, or to the end when no step is selected. Search by step, Button, or flow name. The other flow does not change, and the open flow must be saved to keep the copies.
 
-- A Button stays shared: moving it later updates every flow that uses it. Its step searches only the area around the Button's position, so a **Next** or **OK** button in another place needs a Button of its own.
+- A Button stays shared: moving it later updates every flow that uses it. Its step looks around the Button's position first and then on the whole screen, so a **Next** or **OK** button that looks the same is also found in another place.
 - An image that was drawn for one step is copied, also when it is used inside a condition or repeat. The copy belongs to the open flow.
 - A step cannot be added when it was made for another resolution, an image is missing, it was not made in Build Flow, or it would make the flow run itself.
 
@@ -116,7 +116,7 @@ A Screen is a saved device screenshot. A Button is a named area on a Screen. Any
 
 **Edit > Use as this Screen's marker** sets the area that proves the game is on this Screen. Steps whose target you then choose on that Screen check for the marker first, unless the step already has its own screen check.
 
-A step that uses a Button stores the Button key, such as `btn_0123456789ab`, instead of a generated template name. **Find & Tap**, **Wait for Image**, and **Condition** search only around the Button. The `roi` is the Button area plus half its size on each side, and at least 40 pixels. **Tap Position** taps the middle of the Button.
+A step that uses a Button stores the Button key, such as `btn_0123456789ab`, instead of a generated template name. **Find & Tap**, **Wait for Image**, **Condition**, and **Retry** look around the Button first. If it is not there, they search the whole screen on the same screenshot, so a Button that moved is still found. They can then also find another button that looks the same while the right one is not on the screen; for taps, a screen check in **Advanced settings** at least makes sure that the right screen is shown. The `roi` is the Button area plus half its size on each side, and at least 40 pixels. **Tap Position** taps the middle of the Button.
 
 To change a Button, click it on the image. Handles appear around it.
 
